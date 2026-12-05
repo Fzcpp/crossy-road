@@ -7,6 +7,13 @@ import type { LogObject, Support, World } from './world';
 export type DeathCause = 'car' | 'train' | 'water' | 'eagle';
 export type MoveResult = 'moved' | 'blocked' | 'ignored';
 
+export interface PlayerEvent {
+  type: 'jump' | 'land';
+  x: number;
+  y: number;
+  z: number;
+}
+
 interface Hop {
   fromX: number;
   fromZ: number;
@@ -35,6 +42,7 @@ export class Player {
   deathCause: DeathCause | null = null;
   deathTime = 0;
   supportLog: LogObject | null = null;
+  reducedMotion = false;
 
   private hop: Hop | null = null;
   private queued: { dx: number; dz: number } | null = null;
@@ -47,6 +55,7 @@ export class Player {
   private chargeMaterial: THREE.MeshBasicMaterial;
   private charging = false;
   private charge = 0;
+  private events: PlayerEvent[] = [];
 
   constructor(scene: THREE.Scene, template: THREE.Object3D) {
     this.root.add(this.modelPivot);
@@ -96,6 +105,7 @@ export class Player {
     this.charging = false;
     this.charge = 0;
     this.chargeRing.visible = false;
+    this.events = [];
     this.root.position.set(0, 0, 0);
     this.root.scale.set(1, 1, 1);
     this.root.rotation.set(0, 0, 0);
@@ -141,6 +151,13 @@ export class Player {
     this.landPulse = Math.max(this.landPulse, 0.09);
   }
 
+  takeEvents(): PlayerEvent[] {
+    if (this.events.length === 0) return [];
+    const events = this.events;
+    this.events = [];
+    return events;
+  }
+
   tryMove(dx: number, dz: number, world: World): MoveResult {
     if (this.dead) return 'ignored';
     if (this.hop) {
@@ -181,6 +198,7 @@ export class Player {
       elapsed: 0,
     };
     this.supportLog = null;
+    this.events.push({ type: 'jump', x: this.x, y: fromY, z: -this.row });
     if (dz > 0) this.targetFacing = 0;
     else if (dz < 0) this.targetFacing = Math.PI;
     else if (dx > 0) this.targetFacing = -Math.PI / 2;
@@ -261,6 +279,7 @@ export class Player {
     this.supportLog = support.log;
     if (support.log) this.logOffset = this.x - support.log.x;
     this.landPulse = 0.16;
+    this.events.push({ type: 'land', x: this.x, y: this.y, z: -this.row });
 
     if (this.queued && !this.dead) {
       const next = this.queued;
@@ -329,7 +348,7 @@ export class Player {
     const ringVisible = this.charging && !this.dead && !this.hop;
     this.chargeRing.visible = ringVisible;
     if (ringVisible) {
-      const pulse = this.charge >= 0.999 ? Math.sin(performance.now() * 0.018) * 0.035 : 0;
+      const pulse = !this.reducedMotion && this.charge >= 0.999 ? Math.sin(performance.now() * 0.018) * 0.035 : 0;
       const scale = 0.88 + this.charge * 0.62 + pulse;
       this.chargeRing.position.set(this.root.position.x, this.y + 0.018, this.root.position.z);
       this.chargeRing.scale.set(scale, scale, 1);

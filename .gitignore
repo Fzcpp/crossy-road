@@ -1,6 +1,9 @@
 node_modules/
 dist/
 site/
+coverage/
+.vitest/
+*.tsbuildinfo
 *.log
 
 # forma preview PNGs are generated locally and not part of the runtime.

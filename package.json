@@ -6,11 +6,17 @@
   "description": "天天过马路 3D：低多边形无尽跳跃复刻。",
   "scripts": {
     "models": "node tools/build_models.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
     "build": "esbuild src/main.ts --bundle --format=esm --outfile=dist/game.js",
-    "stage": "node tools/stage-site.mjs"
+    "stage": "node tools/stage-site.mjs",
+    "verify": "npm run typecheck && npm run test && npm run build && npm run stage"
   },
   "devDependencies": {
+    "@types/three": "^0.160.0",
     "esbuild": "0.28.2",
-    "three": "0.160.0"
+    "three": "0.160.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   }
 }

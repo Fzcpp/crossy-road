@@ -4,31 +4,66 @@ import { CHARACTERS } from './config';
 
 export type CharacterTemplates = Record<string, THREE.Object3D>;
 
-const MODEL_ROOT = 'assets/models/generated/';
-
-export async function loadCharacters(): Promise<CharacterTemplates> {
-  const loader = new GLTFLoader();
-  const entries = await Promise.all(
-    CHARACTERS.map(async (character) => {
-      const gltf = await loader.loadAsync(`${MODEL_ROOT}char_${character.id}.glb`);
-      const root = gltf.scene;
-      root.traverse((object) => {
-        const mesh = object as THREE.Mesh;
-        if (mesh.isMesh) {
-          mesh.castShadow = false;
-          mesh.receiveShadow = false;
-        }
-      });
-      return [character.id, root] as const;
-    }),
-  );
-  return Object.fromEntries(entries);
+export interface GameAssets {
+  characters: CharacterTemplates;
+  coin: THREE.Object3D;
+  eagle: THREE.Object3D;
 }
 
-export async function loadProp(name: string): Promise<THREE.Object3D> {
-  const loader = new GLTFLoader();
-  const gltf = await loader.loadAsync(`${MODEL_ROOT}${name}.glb`);
-  return gltf.scene;
+const MODEL_ROOT = 'assets/models/generated/';
+let manifestCache: Record<string, string> | null = null;
+
+async function loadManifest(): Promise<Record<string, string>> {
+  if (manifestCache) return manifestCache;
+  try {
+    const response = await fetch(`${MODEL_ROOT}manifest.json`, { cache: 'no-store' });
+    if (!response.ok) return {};
+    const data = (await response.json()) as Record<string, unknown>;
+    const manifest: Record<string, string> = {};
+    for (const [file, hash] of Object.entries(data)) {
+      if (typeof hash === 'string') manifest[file] = hash;
+    }
+    manifestCache = manifest;
+    return manifest;
+  } catch {
+    return {};
+  }
+}
+
+function assetUrl(file: string, manifest: Record<string, string>): string {
+  const hash = manifest[file];
+  return `${MODEL_ROOT}${file}${hash ? `?v=${encodeURIComponent(hash)}` : ''}`;
+}
+
+function prepare(root: THREE.Object3D): THREE.Object3D {
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (mesh.isMesh) {
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+    }
+  });
+  return root;
+}
+
+export async function loadGameAssets(onProgress?: (loaded: number, total: number) => void): Promise<GameAssets> {
+  const manifest = await loadManifest();
+  const manager = new THREE.LoadingManager();
+  manager.onProgress = (_url, loaded, total) => onProgress?.(loaded, total);
+  const loader = new GLTFLoader(manager);
+
+  const characterEntries = await Promise.all(
+    CHARACTERS.map(async (character) => {
+      const gltf = await loader.loadAsync(assetUrl(`char_${character.id}.glb`, manifest));
+      return [character.id, prepare(gltf.scene)] as const;
+    }),
+  );
+  const [coin, eagle] = await Promise.all([
+    loader.loadAsync(assetUrl('coin.glb', manifest)).then((gltf) => prepare(gltf.scene)),
+    loader.loadAsync(assetUrl('eagle.glb', manifest)).then((gltf) => prepare(gltf.scene)),
+  ]);
+
+  return { characters: Object.fromEntries(characterEntries), coin, eagle };
 }
 
 export function instantiate(template: THREE.Object3D): THREE.Object3D {

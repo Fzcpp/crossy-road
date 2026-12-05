@@ -231,27 +231,45 @@ export function trainGeometry(color: number): THREE.BufferGeometry {
   const cached = trainCache.get(color);
   if (cached) return cached;
   const glass = 0xbfe9ff;
-  const dark = 0x272b33;
+  const dark = 0x232730;
   const stripe = 0xffcf4a;
-  const parts: THREE.BufferGeometry[] = [
-    box(7.6, 0.78, 0.74, 0, 0.50, 0, color),
-    box(7.45, 0.12, 0.70, 0, 0.95, 0, new THREE.Color(color).multiplyScalar(0.7).getHex()),
-    box(7.62, 0.12, 0.76, 0, 0.34, 0, stripe),
-    box(0.10, 0.30, 0.64, 3.84, 0.52, 0, dark),
-    box(0.06, 0.20, 0.50, 3.90, 0.56, 0, glass),
-    box(0.06, 0.16, 0.14, 3.91, 0.35, -0.22, 0xfff3c2),
-    box(0.06, 0.16, 0.14, 3.91, 0.35, 0.22, 0xfff3c2),
-    box(0.10, 0.30, 0.64, -3.84, 0.52, 0, dark),
-  ];
-  for (let i = 0; i < 5; i++) {
-    const x = -2.8 + i * 1.4;
-    parts.push(box(0.62, 0.26, 0.04, x, 0.58, 0.38, glass));
-    parts.push(box(0.62, 0.26, 0.04, x, 0.58, -0.38, glass));
-  }
-  for (const sx of [-2.7, 0, 2.7]) {
-    for (const sz of [-0.34, 0.34]) {
-      parts.push(box(0.34, 0.18, 0.12, sx, 0.09, sz, dark));
+  const shade = new THREE.Color(color).multiplyScalar(0.72).getHex();
+  const light = new THREE.Color(color).multiplyScalar(1.16).getHex();
+  const parts: THREE.BufferGeometry[] = [];
+
+  // Long undercarriage and two passenger cars behind the locomotive.
+  parts.push(box(10.8, 0.16, 0.80, 0, 0.20, 0, dark));
+  for (const [center, length] of [[-3.55, 3.0], [-0.1, 3.0]] as const) {
+    parts.push(box(length, 0.62, 0.76, center, 0.58, 0, color));
+    parts.push(box(length + 0.10, 0.12, 0.78, center, 0.96, 0, shade));
+    parts.push(box(length + 0.04, 0.10, 0.80, center, 0.38, 0, stripe));
+    parts.push(box(0.10, 0.44, 0.72, center - length / 2, 0.55, 0, dark));
+    parts.push(box(0.10, 0.44, 0.72, center + length / 2, 0.55, 0, dark));
+    for (let i = 0; i < 4; i++) {
+      const wx = center - 1.08 + i * 0.72;
+      parts.push(box(0.46, 0.22, 0.04, wx, 0.62, 0.385, glass));
+      parts.push(box(0.46, 0.22, 0.04, wx, 0.62, -0.385, glass));
     }
+    for (const wx of [center - 1.0, center + 1.0]) {
+      for (const wz of [-0.34, 0.34]) parts.push(box(0.30, 0.18, 0.12, wx, 0.08, wz, dark));
+    }
+  }
+
+  // Locomotive nose and cab.
+  parts.push(box(2.9, 0.68, 0.80, 3.95, 0.58, 0, color));
+  parts.push(box(2.72, 0.34, 0.72, 3.95, 0.99, 0, light));
+  parts.push(box(2.98, 0.10, 0.82, 3.95, 0.38, 0, stripe));
+  parts.push(box(0.28, 0.78, 0.76, 5.32, 0.53, 0, shade));
+  parts.push(box(0.24, 0.26, 0.60, 5.30, 0.86, 0, dark));
+  parts.push(box(0.04, 0.20, 0.44, 5.44, 0.82, 0, glass));
+  parts.push(box(0.05, 0.13, 0.16, 5.46, 0.56, -0.24, 0xfff3c2));
+  parts.push(box(0.05, 0.13, 0.16, 5.46, 0.56, 0.24, 0xfff3c2));
+  parts.push(box(0.26, 0.36, 0.26, 4.55, 1.30, 0, dark));
+  parts.push(box(0.14, 0.10, 0.14, 4.55, 1.50, 0, dark));
+  parts.push(box(0.34, 0.20, 0.46, 3.50, 1.30, 0, shade));
+  parts.push(box(0.04, 0.16, 0.40, 3.28, 1.30, 0, glass));
+  for (const wx of [2.9, 4.7]) {
+    for (const wz of [-0.35, 0.35]) parts.push(box(0.36, 0.20, 0.12, wx, 0.08, wz, dark));
   }
   const merged = mergeParts(parts);
   trainCache.set(color, merged);
@@ -267,6 +285,24 @@ const TRAIN_MATERIAL = new THREE.MeshStandardMaterial({
 
 export function makeTrainMesh(color: number): THREE.Mesh {
   return new THREE.Mesh(trainGeometry(color), TRAIN_MATERIAL);
+}
+
+export function makeLabelTexture(text: string, accent = '#ffd447'): THREE.Texture {
+  return canvasTexture((ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = 'rgba(34, 46, 31, .94)';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 5;
+    ctx.strokeRect(8, 8, w - 16, h - 16);
+    ctx.font = '900 54px "Microsoft YaHei", "PingFang SC", "Arial Black", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = accent;
+    ctx.fillText(text, w / 2, h / 2 + 2);
+  }, 512, 128);
 }
 
 const VEHICLE_MATERIAL = new THREE.MeshStandardMaterial({
@@ -508,7 +544,14 @@ export class SkySystem {
   }
 }
 
-/** Blend the scene fog + lights toward a sky palette. */
+const lightingScratch = {
+  fog: new THREE.Color(),
+  hemiSky: new THREE.Color(),
+  hemiGround: new THREE.Color(),
+  sun: new THREE.Color(),
+};
+
+/** Blend the scene fog + lights toward a sky palette without per-frame allocations. */
 export function applyLighting(
   scene: THREE.Scene,
   hemi: THREE.HemisphereLight,
@@ -517,10 +560,14 @@ export function applyLighting(
   dt: number,
 ): void {
   const k = 1 - Math.exp(-dt * 1.8);
-  scene.fog!.color.lerp(new THREE.Color(palette.fog), k);
-  hemi.color.lerp(new THREE.Color(palette.hemiSky), k);
-  hemi.groundColor.lerp(new THREE.Color(palette.hemiGround), k);
+  lightingScratch.fog.setHex(palette.fog);
+  lightingScratch.hemiSky.setHex(palette.hemiSky);
+  lightingScratch.hemiGround.setHex(palette.hemiGround);
+  lightingScratch.sun.setHex(palette.sunLight);
+  scene.fog!.color.lerp(lightingScratch.fog, k);
+  hemi.color.lerp(lightingScratch.hemiSky, k);
+  hemi.groundColor.lerp(lightingScratch.hemiGround, k);
   hemi.intensity += (palette.hemiIntensity - hemi.intensity) * k;
-  sun.color.lerp(new THREE.Color(palette.sunLight), k);
+  sun.color.lerp(lightingScratch.sun, k);
   sun.intensity += (palette.sunIntensity - sun.intensity) * k;
 }

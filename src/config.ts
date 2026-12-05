@@ -9,7 +9,6 @@ export const LILY_TOP = 0.12;
 export const START_ROW = 0;
 export const EAGLE_WARN = 9;
 export const EAGLE_CATCH = 12.5;
-export const SAVE_KEY = 'crossy-road-save-v1';
 export const SOUND_KEY = 'crossy-road-sound';
 
 export interface CharacterDef {

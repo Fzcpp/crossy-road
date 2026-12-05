@@ -3,6 +3,7 @@ import { COLS, LILY_TOP, LOG_TOP, TERRAIN_WIDTH, TRAFFIC_WIDTH } from './config'
 import {
   box,
   getWaterTexture,
+  makeLabelTexture,
   makeLogMesh,
   makeShadow,
   makeTrainMesh,
@@ -10,8 +11,10 @@ import {
   mergeParts,
   VehicleKind,
 } from './visuals';
+import { TerrainPlanner, RowType } from './terrain';
+import { Theme, themeForRow } from './themes';
 
-export type RowType = 'grass' | 'road' | 'water' | 'rail';
+export type { RowType } from './terrain';
 
 export interface Support {
   height: number;
@@ -53,10 +56,21 @@ interface Train {
   timer: number;
 }
 
+interface Gate {
+  pivot: THREE.Group;
+  side: number;
+}
+
+export interface TrainEvent {
+  kind: 'warn' | 'pass';
+  row: number;
+}
+
 export interface Row {
   index: number;
   z: number;
   type: RowType;
+  theme: Theme;
   group: THREE.Group;
   blocked: Set<number>;
   vehicles: Vehicle[];
@@ -65,15 +79,18 @@ export interface Row {
   coins: CoinItem[];
   train?: Train;
   lamps?: THREE.MeshBasicMaterial[];
-  lampMeshes?: THREE.Mesh[];
+  gates?: Gate[];
   staticMeshes: THREE.Mesh[];
+  extraMaterials: THREE.Material[];
+  extraTextures: THREE.Texture[];
 }
 
-const GRASS_COLORS = [0x7ac74f, 0x75c14b, 0x82d05a, 0x70bd47];
-const TREE_GREENS = [0x3f9d3a, 0x4caf46, 0x358c34, 0x58b74d];
-const VEHICLE_COLORS = [0xe85d4a, 0xf2c744, 0x4a8fe8, 0x54c9a8, 0xf08a3c, 0xf2f0e8, 0xd85da8];
-const TRAIN_COLORS = [0x3d6fa8, 0xb84a45, 0xd9a62e];
+const TREE_SCALE_MIN = 0.85;
+const TREE_SCALE_MAX = 1.2;
 const COIN_Y = 0.55;
+const TRAIN_LENGTH = 10.8;
+const TRAIN_HIT_HALF = 5.55;
+const RAIL_LAMP_X = 6.4;
 
 const STATIC_MATERIAL = new THREE.MeshStandardMaterial({
   vertexColors: true,
@@ -82,35 +99,35 @@ const STATIC_MATERIAL = new THREE.MeshStandardMaterial({
   flatShading: true,
 });
 
-const WATER_MATERIAL = new THREE.MeshStandardMaterial({
-  map: getWaterTexture(),
-  color: 0xffffff,
-  roughness: 0.34,
-  metalness: 0.06,
-  flatShading: false,
+const GLOW_MATERIAL = new THREE.MeshBasicMaterial({
+  vertexColors: true,
+  toneMapped: false,
 });
 
-const DIRT_COLOR = 0x7a5a35;
-const ASPHALT_COLOR = 0x3d424c;
-const RAIL_BED_COLOR = 0x5b544a;
+const DIRT_COLOR_FALLBACK = 0x7a5a35;
+const VEHICLE_COLORS = [0xe85d4a, 0xf2c744, 0x4a8fe8, 0x54c9a8, 0xf08a3c, 0xf2f0e8, 0xd85da8];
+const TRAIN_COLORS = [0x3d6fa8, 0xb84a45, 0xd9a62e];
 
 export class World {
   readonly group = new THREE.Group();
   readonly rows = new Map<number, Row>();
   time = 0;
   nextRow = -3;
-  trainWarnings = 0;
   coinPickups = 0;
+  recordRow = 0;
 
   private coinTemplate: THREE.Object3D;
-  private currentHazard: RowType = 'road';
-  private hazardLeft = 0;
-  private grassLeft = 0;
-  private hazardsSinceWater = 0;
+  private planner = new TerrainPlanner();
   private wrappedLogs = new Set<LogObject>();
+  private trainEvents: TrainEvent[] = [];
+  private waterMaterials = new Map<number, THREE.MeshStandardMaterial>();
 
   constructor(coinTemplate: THREE.Object3D) {
     this.coinTemplate = coinTemplate;
+  }
+
+  setRecordRow(row: number): void {
+    this.recordRow = Math.max(0, Math.floor(row));
   }
 
   reset(): void {
@@ -119,13 +136,10 @@ export class World {
     this.group.clear();
     this.time = 0;
     this.nextRow = -3;
-    this.trainWarnings = 0;
     this.coinPickups = 0;
-    this.currentHazard = 'road';
-    this.hazardLeft = 0;
-    this.grassLeft = 0;
-    this.hazardsSinceWater = 0;
+    this.planner.reset();
     this.wrappedLogs.clear();
+    this.trainEvents = [];
 
     for (let index = -3; index <= 2; index++) {
       this.createRow(index, 'grass');
@@ -134,15 +148,12 @@ export class World {
     this.ensureRows(0);
   }
 
-  get difficulty(): number {
-    return Math.min(1, Math.max(0, (this.nextRow - 8) / 240));
-  }
-
   ensureRows(playerRow: number): void {
     let guard = 0;
     while (this.nextRow <= playerRow + 30 && guard++ < 160) {
       const index = this.nextRow;
-      this.createRow(index, this.chooseType(index));
+      const type = this.planner.choose(index, this.difficultyAt(index));
+      this.createRow(index, type);
       this.nextRow = index + 1;
     }
     for (const [index, row] of [...this.rows.entries()]) {
@@ -196,11 +207,13 @@ export class World {
   private updateTrain(row: Row, dt: number): void {
     const train = row.train!;
     const active = train.state === 'warn' || train.state === 'pass';
-    const blink = active && Math.floor(this.time * 9) % 2 === 0;
     if (row.lamps) {
-      for (const lamp of row.lamps) lamp.color.setHex(blink ? 0xff3b2f : 0x4a1410);
-      if (row.lampMeshes) {
-        for (const lamp of row.lampMeshes) (lamp.material as THREE.MeshBasicMaterial).color.setHex(blink ? 0xff3b2f : 0x4a1410);
+      for (const lamp of row.lamps) lamp.color.setHex(active ? 0xff3b2f : 0x421713);
+    }
+    if (row.gates) {
+      for (const gate of row.gates) {
+        const target = active ? 0 : -gate.side * Math.PI / 2;
+        gate.pivot.rotation.z += (target - gate.pivot.rotation.z) * (1 - Math.exp(-dt * 9));
       }
     }
 
@@ -208,8 +221,8 @@ export class World {
       train.timer -= dt;
       if (train.timer <= 0) {
         train.state = 'warn';
-        train.timer = 2.1;
-        this.trainWarnings++;
+        train.timer = 2.15;
+        this.trainEvents.push({ kind: 'warn', row: row.index });
       }
       return;
     }
@@ -219,15 +232,17 @@ export class World {
       if (train.timer <= 0) {
         train.state = 'pass';
         train.mesh.visible = true;
-        train.x = -train.dir * (TRAFFIC_WIDTH / 2 + 5.2);
-        train.speed = 22 + this.difficulty * 10;
+        train.x = -train.dir * (TRAFFIC_WIDTH / 2 + 7.0);
+        train.mesh.position.x = train.x;
+        train.speed = 22 + this.difficultyAt(row.index) * 10;
+        this.trainEvents.push({ kind: 'pass', row: row.index });
       }
       return;
     }
 
     train.x += train.dir * train.speed * dt;
     train.mesh.position.x = train.x;
-    if (Math.abs(train.x) > TRAFFIC_WIDTH / 2 + 6.2) {
+    if (Math.abs(train.x) > TRAFFIC_WIDTH / 2 + 8.2) {
       train.state = 'idle';
       train.timer = 3.4 + Math.random() * 5;
       train.mesh.visible = false;
@@ -269,7 +284,7 @@ export class World {
     const row = this.rows.get(rowIndex);
     const train = row?.train;
     if (!train || train.state !== 'pass') return false;
-    return Math.abs(x - train.x) < 4.1;
+    return Math.abs(x - train.x) < TRAIN_HIT_HALF;
   }
 
   pickCoins(rowIndex: number, x: number): number {
@@ -287,82 +302,33 @@ export class World {
     return picked;
   }
 
-  consumeTrainWarnings(): number {
-    const value = this.trainWarnings;
-    this.trainWarnings = 0;
-    return value;
+  consumeTrainEvents(): TrainEvent[] {
+    const events = this.trainEvents;
+    this.trainEvents = [];
+    return events;
   }
 
   setVisible(visible: boolean): void {
     this.group.visible = visible;
   }
 
-  private chooseType(index: number): RowType {
-    if (index < 3) return 'grass';
-    if (index === 3) {
-      this.currentHazard = 'road';
-      this.hazardLeft = 1;
-      this.grassLeft = 0;
-      return 'road';
-    }
-    if (this.hazardLeft > 0) {
-      const type = this.currentHazard;
-      this.hazardLeft--;
-      if (this.hazardLeft === 0) this.grassLeft = 2 + (Math.random() < 0.35 ? 1 : 0);
-      return type;
-    }
-    if (this.grassLeft > 0) {
-      this.grassLeft--;
-      return 'grass';
-    }
-
-    const diff = this.difficulty;
-    let hazard: RowType | null = null;
-    if (this.hazardsSinceWater >= 3) {
-      hazard = 'water';
-    } else {
-      const roll = Math.random();
-      if (roll < 0.40) hazard = 'road';
-      else if (roll < 0.40 + 0.24) hazard = 'water';
-      else if (roll < 0.40 + 0.24 + 0.12 + diff * 0.04) hazard = 'rail';
-    }
-
-    if (!hazard) {
-      this.grassLeft = 1;
-      return 'grass';
-    }
-
-    if (hazard === 'water') this.hazardsSinceWater = 0;
-    else this.hazardsSinceWater++;
-    this.currentHazard = hazard;
-    this.hazardLeft = this.segmentLength(hazard, diff) - 1;
-    if (this.hazardLeft === 0) this.grassLeft = 2 + (Math.random() < 0.35 ? 1 : 0);
-    return hazard;
+  themeAt(rowIndex: number): Theme {
+    return themeForRow(rowIndex);
   }
 
-  private segmentLength(type: RowType, diff: number): number {
-    if (type === 'road') {
-      let length = 1;
-      if (Math.random() < 0.55) length++;
-      if (diff > 0.45 && Math.random() < 0.34) length++;
-      return length;
-    }
-    if (type === 'water') {
-      let length = 1;
-      if (Math.random() < 0.45 + diff * 0.2) length++;
-      if (diff > 0.4 && Math.random() < 0.22) length++;
-      return length;
-    }
-    return Math.random() < 0.20 + diff * 0.12 ? 2 : 1;
+  private difficultyAt(index: number): number {
+    return Math.min(1, Math.max(0, (index - 8) / 240));
   }
 
   private createRow(index: number, type: RowType): Row {
+    const theme = themeForRow(index);
     const group = new THREE.Group();
     group.position.z = -index;
     const row: Row = {
       index,
       z: -index,
       type,
+      theme,
       group,
       blocked: new Set(),
       vehicles: [],
@@ -370,6 +336,8 @@ export class World {
       lilies: [],
       coins: [],
       staticMeshes: [],
+      extraMaterials: [],
+      extraTextures: [],
     };
 
     if (type === 'grass') this.buildGrass(row);
@@ -377,21 +345,28 @@ export class World {
     else if (type === 'water') this.buildWater(row);
     else this.buildRail(row);
 
+    if (index === this.recordRow && this.recordRow > 0) this.buildRecordArch(row);
+
     this.rows.set(index, row);
     this.group.add(group);
     return row;
   }
 
   private buildGrass(row: Row): void {
-    const baseColor = GRASS_COLORS[Math.abs(row.index) % GRASS_COLORS.length];
-    const base = new THREE.Mesh(new THREE.BoxGeometry(TERRAIN_WIDTH, 0.52, 1.01), STATIC_MATERIAL);
-    base.geometry = this.paintBox(base.geometry, baseColor);
+    const theme = row.theme;
+    const baseColor = theme.grass[Math.abs(row.index) % theme.grass.length];
+    const base = new THREE.Mesh(
+      this.paintGeometry(new THREE.BoxGeometry(TERRAIN_WIDTH, 0.52, 1.01), baseColor),
+      STATIC_MATERIAL,
+    );
     base.position.y = -0.26;
     row.group.add(base);
     row.staticMeshes.push(base);
 
-    const dirt = new THREE.Mesh(new THREE.BoxGeometry(TERRAIN_WIDTH - 0.26, 0.20, 1.01), STATIC_MATERIAL);
-    dirt.geometry = this.paintBox(dirt.geometry, DIRT_COLOR);
+    const dirt = new THREE.Mesh(
+      this.paintGeometry(new THREE.BoxGeometry(TERRAIN_WIDTH - 0.26, 0.20, 1.01), theme.dirt || DIRT_COLOR_FALLBACK),
+      STATIC_MATERIAL,
+    );
     dirt.position.y = -0.62;
     row.group.add(dirt);
     row.staticMeshes.push(dirt);
@@ -399,10 +374,10 @@ export class World {
     if (row.index < 3) {
       const welcomeParts: THREE.BufferGeometry[] = [];
       for (let i = 0; i < 5; i++) {
-        this.addFlower(welcomeParts, (Math.random() - 0.5) * 15, (Math.random() - 0.5) * 0.5);
+        this.addFlower(welcomeParts, (Math.random() - 0.5) * 15, (Math.random() - 0.5) * 0.5, theme);
       }
-      if (row.index === 0) this.addBush(welcomeParts, -4.6, -0.15);
-      if (row.index === 1) this.addBush(welcomeParts, 4.2, 0.1);
+      if (row.index === 0) this.addBush(welcomeParts, -4.6, -0.15, theme);
+      if (row.index === 1) this.addBush(welcomeParts, 4.2, 0.1, theme);
       const mesh = new THREE.Mesh(mergeParts(welcomeParts), STATIC_MATERIAL);
       row.group.add(mesh);
       row.staticMeshes.push(mesh);
@@ -410,22 +385,39 @@ export class World {
     }
 
     const parts: THREE.BufferGeometry[] = [];
+    const glowParts: THREE.BufferGeometry[] = [];
+    const treeEnd = theme.treeChance;
+    const rockEnd = treeEnd + theme.rockChance;
+    const bushEnd = rockEnd + theme.bushChance;
+    const flowerEnd = bushEnd + theme.flowerChance;
+
     for (let col = -10; col <= 10; col++) {
       const x = col + (Math.random() - 0.5) * 0.2;
       const z = (Math.random() - 0.5) * 0.42;
       const roll = Math.random();
       const playable = col >= -9 && col <= 9;
-      if (roll < 0.072) {
-        this.addTree(parts, x, z, 0.85 + Math.random() * 0.35, Math.random() < 0.32 ? 'pine' : 'round');
+      if (roll < treeEnd) {
+        const scale = TREE_SCALE_MIN + Math.random() * (TREE_SCALE_MAX - TREE_SCALE_MIN);
+        this.addTree(parts, x, z, scale, theme.treeVariant, theme);
         if (playable) row.blocked.add(col);
-      } else if (roll < 0.118) {
-        this.addRock(parts, x, z);
+      } else if (roll < rockEnd) {
+        this.addRock(parts, x, z, theme);
         if (playable) row.blocked.add(col);
-      } else if (roll < 0.19) {
-        this.addBush(parts, x, z);
-      } else if (roll < 0.30) {
-        this.addFlower(parts, x, z);
+      } else if (roll < bushEnd) {
+        this.addBush(parts, x, z, theme);
+      } else if (roll < flowerEnd) {
+        this.addFlower(parts, x, z, theme);
+      } else if (theme.id === 'autumn' && roll < flowerEnd + 0.025) {
+        this.addLeafPile(parts, x, z, theme);
+      } else if (theme.id === 'snow' && roll < flowerEnd + 0.022) {
+        this.addSnowPile(parts, x, z);
+      } else if (theme.id === 'desert' && roll < flowerEnd + 0.02) {
+        this.addRock(parts, x, z, theme);
       }
+    }
+
+    if (theme.lampChance > 0 && Math.random() < theme.lampChance) {
+      this.addStreetLamp(parts, glowParts, Math.random() < 0.5 ? -4.8 : 4.8, 0.32);
     }
 
     if (parts.length) {
@@ -433,16 +425,30 @@ export class World {
       row.group.add(mesh);
       row.staticMeshes.push(mesh);
     }
+    if (glowParts.length) {
+      const glow = new THREE.Mesh(mergeParts(glowParts), GLOW_MATERIAL);
+      row.group.add(glow);
+      row.staticMeshes.push(glow);
+    }
 
-    if (row.index >= 6 && Math.random() < 0.17) {
+    if (row.index >= 4 && Math.random() < 0.22) {
       const col = this.findFreeCoinCol(row);
-      if (col !== null) this.addCoin(row, col, COIN_Y);
+      if (col !== null) {
+        this.addCoin(row, col, COIN_Y);
+        if (Math.random() < 0.5) {
+          const neighbor = col + (Math.random() < 0.5 ? -1 : 1);
+          if (!row.blocked.has(neighbor) && Math.abs(neighbor) <= 9) this.addCoin(row, neighbor, COIN_Y + 0.02);
+        }
+      }
     }
   }
 
   private buildRoad(row: Row): void {
-    const base = new THREE.Mesh(new THREE.BoxGeometry(TERRAIN_WIDTH, 0.52, 1.01), STATIC_MATERIAL);
-    base.geometry = this.paintBox(base.geometry, ASPHALT_COLOR);
+    const theme = row.theme;
+    const base = new THREE.Mesh(
+      this.paintGeometry(new THREE.BoxGeometry(TERRAIN_WIDTH, 0.52, 1.01), theme.road),
+      STATIC_MATERIAL,
+    );
     base.position.y = -0.26;
     row.group.add(base);
     row.staticMeshes.push(base);
@@ -458,7 +464,7 @@ export class World {
     row.group.add(markings);
     row.staticMeshes.push(markings);
 
-    const diff = this.difficulty;
+    const diff = this.difficultyAt(row.index);
     const count = 2 + Math.floor(Math.random() * 2) + (diff > 0.55 ? 1 : 0);
     const dir = Math.random() < 0.5 ? 1 : -1;
     const speed = (1.55 + Math.random() * 1.15 + diff * 2.0) * dir;
@@ -467,8 +473,7 @@ export class World {
       const kind: VehicleKind = Math.random() < 0.56 ? 'car' : Math.random() < 0.62 ? 'truck' : 'bus';
       const color = VEHICLE_COLORS[Math.floor(Math.random() * VEHICLE_COLORS.length)];
       const mesh = new THREE.Group();
-      const vehicle = makeVehicleMesh(kind, color);
-      mesh.add(vehicle);
+      mesh.add(makeVehicleMesh(kind, color));
       const shadow = makeShadow(kind === 'car' ? 1.85 : kind === 'truck' ? 3.0 : 2.85, 0.84, 0.28);
       shadow.position.y = 0.015;
       mesh.add(shadow);
@@ -480,14 +485,15 @@ export class World {
       row.vehicles.push({ mesh, x, len, speed });
     }
 
-    if (Math.random() < 0.055) {
+    if (Math.random() < 0.07) {
       const col = this.findFreeCoinCol(row);
       if (col !== null) this.addCoin(row, col, COIN_Y);
     }
   }
 
   private buildWater(row: Row): void {
-    const water = new THREE.Mesh(new THREE.BoxGeometry(TERRAIN_WIDTH, 0.46, 1.01), WATER_MATERIAL);
+    const theme = row.theme;
+    const water = new THREE.Mesh(new THREE.BoxGeometry(TERRAIN_WIDTH, 0.46, 1.01), this.waterMaterial(theme));
     water.position.y = -0.24;
     row.group.add(water);
     row.staticMeshes.push(water);
@@ -498,14 +504,14 @@ export class World {
       const x = (Math.random() - 0.5) * (COLS - 3);
       const lilyGeo = new THREE.CylinderGeometry(0.29, 0.29, 0.10, 7);
       lilyGeo.translate(x, LILY_TOP - 0.05, (Math.random() - 0.5) * 0.22);
-      parts.push(this.paintGeometry(lilyGeo, 0x4f9c3d));
+      parts.push(this.paintGeometry(lilyGeo, theme.id === 'snow' ? 0x7fb7aa : 0x4f9c3d));
       if (Math.random() < 0.4) {
-        parts.push(box(0.12, 0.08, 0.12, x + 0.03, LILY_TOP + 0.04, 0, 0xff8fb5));
+        parts.push(box(0.12, 0.08, 0.12, x + 0.03, LILY_TOP + 0.04, 0, theme.flower[1]));
       }
       row.lilies.push({ x, height: LILY_TOP });
     }
 
-    const diff = this.difficulty;
+    const diff = this.difficultyAt(row.index);
     const dir = Math.random() < 0.5 ? 1 : -1;
     const speed = (0.95 + Math.random() * 0.8 + diff * 1.5) * dir;
     const len = [2, 2.5, 3, 3.5, 4][Math.floor(Math.random() * 5)];
@@ -523,11 +529,20 @@ export class World {
       row.group.add(mesh);
       row.logs.push({ mesh, x, len, speed, dir });
     }
+
+    if (parts.length) {
+      const mesh = new THREE.Mesh(mergeParts(parts), STATIC_MATERIAL);
+      row.group.add(mesh);
+      row.staticMeshes.push(mesh);
+    }
   }
 
   private buildRail(row: Row): void {
-    const base = new THREE.Mesh(new THREE.BoxGeometry(TERRAIN_WIDTH, 0.52, 1.01), STATIC_MATERIAL);
-    base.geometry = this.paintBox(base.geometry, RAIL_BED_COLOR);
+    const theme = row.theme;
+    const base = new THREE.Mesh(
+      this.paintGeometry(new THREE.BoxGeometry(TERRAIN_WIDTH, 0.52, 1.01), theme.railBed),
+      STATIC_MATERIAL,
+    );
     base.position.y = -0.26;
     row.group.add(base);
     row.staticMeshes.push(base);
@@ -544,30 +559,45 @@ export class World {
     row.staticMeshes.push(track);
 
     const lamps: THREE.MeshBasicMaterial[] = [];
-    const lampMeshes: THREE.Mesh[] = [];
+    const gates: Gate[] = [];
     for (const side of [-1, 1]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.84, 0.12), STATIC_MATERIAL);
-      post.geometry = this.paintBox(post.geometry, 0x2f333b);
-      post.position.set(side * 9.1, 0.42, 0.34);
+      const post = new THREE.Mesh(
+        this.paintGeometry(new THREE.BoxGeometry(0.12, 0.84, 0.12), 0x2f333b),
+        STATIC_MATERIAL,
+      );
+      post.position.set(side * RAIL_LAMP_X, 0.42, 0.47);
       row.group.add(post);
       row.staticMeshes.push(post);
 
-      const material = new THREE.MeshBasicMaterial({ color: 0x4a1410 });
-      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.20, 0.10), material);
-      lamp.position.set(side * 9.1, 0.94, 0.34);
+      const lampMaterial = new THREE.MeshBasicMaterial({ color: 0x421713 });
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.20, 0.10), lampMaterial);
+      lamp.position.set(side * RAIL_LAMP_X, 0.98, 0.47);
       row.group.add(lamp);
-      lamps.push(material);
-      lampMeshes.push(lamp);
+      lamps.push(lampMaterial);
+
+      const pivot = new THREE.Group();
+      pivot.position.set(side * RAIL_LAMP_X, 0.72, 0.47);
+      pivot.rotation.z = -side * Math.PI / 2;
+      const armParts: THREE.BufferGeometry[] = [];
+      const armDir = side === -1 ? 1 : -1;
+      for (let i = 0; i < 3; i++) {
+        armParts.push(box(0.46, 0.09, 0.10, armDir * (0.24 + i * 0.46), 0, 0, i % 2 === 0 ? 0xe64f3c : 0xf5f2e8));
+      }
+      const arm = new THREE.Mesh(mergeParts(armParts), STATIC_MATERIAL);
+      row.staticMeshes.push(arm);
+      pivot.add(arm);
+      row.group.add(pivot);
+      gates.push({ pivot, side });
     }
     row.lamps = lamps;
-    row.lampMeshes = lampMeshes;
+    row.gates = gates;
 
     const trainDir = Math.random() < 0.5 ? 1 : -1;
     const trainMesh = new THREE.Group();
     const body = makeTrainMesh(TRAIN_COLORS[Math.floor(Math.random() * TRAIN_COLORS.length)]);
     trainMesh.rotation.y = trainDir < 0 ? Math.PI : 0;
     trainMesh.add(body);
-    const shadow = makeShadow(8.0, 0.9, 0.3);
+    const shadow = makeShadow(TRAIN_LENGTH, 0.9, 0.3);
     shadow.position.y = 0.02;
     trainMesh.add(shadow);
     trainMesh.visible = false;
@@ -581,10 +611,40 @@ export class World {
       timer: 2.5 + Math.random() * 5,
     };
 
-    if (Math.random() < 0.06) {
+    if (Math.random() < 0.07) {
       const col = this.findFreeCoinCol(row);
       if (col !== null) this.addCoin(row, col, COIN_Y);
     }
+  }
+
+  private buildRecordArch(row: Row): void {
+    const parts: THREE.BufferGeometry[] = [];
+    for (const side of [-1, 1]) {
+      parts.push(box(0.20, 3.42, 0.20, side * 9.2, 1.71, 0, 0xfff2c9));
+      parts.push(box(0.42, 0.14, 0.42, side * 9.2, 0.07, 0, 0x31402a));
+      parts.push(box(0.34, 0.16, 0.34, side * 9.2, 3.46, 0, 0xffd447));
+    }
+    parts.push(box(18.6, 0.16, 0.18, 0, 3.35, 0, 0xffd447));
+    for (const x of [-5.6, -2.8, 0, 2.8, 5.6]) {
+      parts.push(box(0.16, 0.30, 0.08, x, 3.10, 0.05, 0xff6d6d));
+    }
+    const arch = new THREE.Mesh(mergeParts(parts), STATIC_MATERIAL);
+    row.group.add(arch);
+    row.staticMeshes.push(arch);
+
+    const texture = makeLabelTexture(`最高纪录 ${this.recordRow - 1}`, '#ffd447');
+    const material = new THREE.MeshBasicMaterial({
+      map: texture,
+      transparent: true,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    const banner = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 0.8), material);
+    banner.position.set(0, 2.82, 0.14);
+    row.group.add(banner);
+    row.staticMeshes.push(banner);
+    row.extraMaterials.push(material);
+    row.extraTextures.push(texture);
   }
 
   private addCoin(row: Row, col: number, y: number): void {
@@ -603,40 +663,84 @@ export class World {
     return null;
   }
 
-  private addTree(parts: THREE.BufferGeometry[], x: number, z: number, scale: number, variant: 'round' | 'pine'): void {
-    parts.push(box(0.18 * scale, 0.46 * scale, 0.18 * scale, x, 0.23 * scale, z, 0x8a5a33));
-    const green = TREE_GREENS[Math.floor(Math.random() * TREE_GREENS.length)];
+  private addTree(
+    parts: THREE.BufferGeometry[],
+    x: number,
+    z: number,
+    scale: number,
+    variant: Theme['treeVariant'],
+    theme: Theme,
+  ): void {
+    const green = theme.tree[Math.floor(Math.random() * theme.tree.length)];
+    if (variant === 'cactus') {
+      parts.push(box(0.24 * scale, 1.12 * scale, 0.24 * scale, x, 0.56 * scale, z, green));
+      parts.push(box(0.48 * scale, 0.16 * scale, 0.20 * scale, x, 0.78 * scale, z, green));
+      parts.push(box(0.18 * scale, 0.40 * scale, 0.18 * scale, x + 0.25 * scale, 0.84 * scale, z, green));
+      parts.push(box(0.16 * scale, 0.36 * scale, 0.16 * scale, x - 0.22 * scale, 0.62 * scale, z, green));
+      if (Math.random() < 0.5) {
+        parts.push(box(0.10 * scale, 0.08 * scale, 0.10 * scale, x, 1.14 * scale, z, theme.flower[0]));
+      }
+      return;
+    }
+
+    parts.push(box(0.18 * scale, 0.46 * scale, 0.18 * scale, x, 0.23 * scale, z, theme.trunk));
     if (variant === 'pine') {
       parts.push(box(0.66 * scale, 0.42 * scale, 0.66 * scale, x, 0.53 * scale, z, green));
       parts.push(box(0.50 * scale, 0.40 * scale, 0.50 * scale, x, 0.83 * scale, z, green));
       parts.push(box(0.32 * scale, 0.36 * scale, 0.32 * scale, x, 1.10 * scale, z, green));
+      if (theme.id === 'snow') {
+        parts.push(box(0.68 * scale, 0.055 * scale, 0.68 * scale, x, 0.76 * scale, z, 0xf4fbfd));
+        parts.push(box(0.52 * scale, 0.05 * scale, 0.52 * scale, x, 1.04 * scale, z, 0xf4fbfd));
+        parts.push(box(0.34 * scale, 0.05 * scale, 0.34 * scale, x, 1.30 * scale, z, 0xf4fbfd));
+      }
     } else {
       parts.push(box(0.64 * scale, 0.44 * scale, 0.64 * scale, x, 0.64 * scale, z, green));
       parts.push(box(0.46 * scale, 0.34 * scale, 0.46 * scale, x, 0.95 * scale, z, green));
       parts.push(box(0.22 * scale, 0.16 * scale, 0.22 * scale, x, 1.16 * scale, z, green));
+      if (theme.id === 'snow') {
+        parts.push(box(0.66 * scale, 0.055 * scale, 0.66 * scale, x, 0.87 * scale, z, 0xf4fbfd));
+        parts.push(box(0.48 * scale, 0.05 * scale, 0.48 * scale, x, 1.13 * scale, z, 0xf4fbfd));
+      }
     }
   }
 
-  private addRock(parts: THREE.BufferGeometry[], x: number, z: number): void {
-    parts.push(box(0.40, 0.26, 0.34, x, 0.13, z, 0x9a9a92));
-    parts.push(box(0.22, 0.16, 0.20, x + 0.10, 0.24, z + 0.04, 0x8a8a82));
+  private addRock(parts: THREE.BufferGeometry[], x: number, z: number, theme: Theme): void {
+    parts.push(box(0.40, 0.26, 0.34, x, 0.13, z, theme.rock));
+    parts.push(box(0.22, 0.16, 0.20, x + 0.10, 0.24, z + 0.04, new THREE.Color(theme.rock).multiplyScalar(0.92).getHex()));
+    if (theme.id === 'snow') parts.push(box(0.38, 0.05, 0.32, x, 0.28, z, 0xf4fbfd));
   }
 
-  private addBush(parts: THREE.BufferGeometry[], x: number, z: number): void {
-    const green = TREE_GREENS[(Math.floor(Math.random() * TREE_GREENS.length) + 1) % TREE_GREENS.length];
-    parts.push(box(0.30, 0.24, 0.28, x - 0.05, 0.12, z, green));
-    parts.push(box(0.24, 0.20, 0.24, x + 0.10, 0.14, z + 0.03, green));
-    parts.push(box(0.18, 0.14, 0.18, x + 0.02, 0.26, z - 0.04, green));
+  private addBush(parts: THREE.BufferGeometry[], x: number, z: number, theme: Theme): void {
+    parts.push(box(0.30, 0.24, 0.28, x - 0.05, 0.12, z, theme.bush));
+    parts.push(box(0.24, 0.20, 0.24, x + 0.10, 0.14, z + 0.03, theme.bush));
+    parts.push(box(0.18, 0.14, 0.18, x + 0.02, 0.26, z - 0.04, theme.bush));
   }
 
-  private addFlower(parts: THREE.BufferGeometry[], x: number, z: number): void {
-    const colors = [0xffd34a, 0xff7a9a, 0xffffff, 0xff9b3d, 0xb28cff];
+  private addFlower(parts: THREE.BufferGeometry[], x: number, z: number, theme: Theme): void {
     parts.push(box(0.035, 0.20, 0.035, x, 0.10, z, 0x3d7d2f));
-    parts.push(box(0.11, 0.09, 0.11, x, 0.235, z, colors[Math.floor(Math.random() * colors.length)]));
+    parts.push(box(0.11, 0.09, 0.11, x, 0.235, z, theme.flower[Math.floor(Math.random() * theme.flower.length)]));
   }
 
-  private paintBox(geometry: THREE.BufferGeometry, color: number): THREE.BufferGeometry {
-    return this.paintGeometry(geometry, color);
+  private addLeafPile(parts: THREE.BufferGeometry[], x: number, z: number, theme: Theme): void {
+    for (let i = 0; i < 3; i++) {
+      parts.push(box(0.18, 0.05, 0.16, x + (Math.random() - 0.5) * 0.3, 0.03, z + (Math.random() - 0.5) * 0.3, theme.tree[i % theme.tree.length]));
+    }
+  }
+
+  private addSnowPile(parts: THREE.BufferGeometry[], x: number, z: number): void {
+    parts.push(box(0.34, 0.08, 0.30, x, 0.04, z, 0xf4fbfd));
+    parts.push(box(0.20, 0.06, 0.18, x + 0.12, 0.07, z + 0.03, 0xffffff));
+  }
+
+  private addStreetLamp(
+    parts: THREE.BufferGeometry[],
+    glowParts: THREE.BufferGeometry[],
+    x: number,
+    z: number,
+  ): void {
+    parts.push(box(0.08, 1.75, 0.08, x, 0.87, z, 0x303841));
+    parts.push(box(0.52, 0.06, 0.08, x + (x < 0 ? 0.23 : -0.23), 1.74, z, 0x303841));
+    glowParts.push(box(0.16, 0.13, 0.16, x + (x < 0 ? 0.48 : -0.48), 1.68, z, 0xffe8a3));
   }
 
   private paintGeometry(geometry: THREE.BufferGeometry, color: number): THREE.BufferGeometry {
@@ -653,9 +757,25 @@ export class World {
     return geometry;
   }
 
+  private waterMaterial(theme: Theme): THREE.MeshStandardMaterial {
+    let material = this.waterMaterials.get(theme.water);
+    if (!material) {
+      material = new THREE.MeshStandardMaterial({
+        map: getWaterTexture(),
+        color: theme.water,
+        roughness: 0.34,
+        metalness: 0.06,
+      });
+      this.waterMaterials.set(theme.water, material);
+    }
+    return material;
+  }
+
   private disposeRow(row: Row): void {
     this.group.remove(row.group);
     for (const mesh of row.staticMeshes) mesh.geometry.dispose();
     row.lamps?.forEach((material) => material.dispose());
+    row.extraMaterials.forEach((material) => material.dispose());
+    row.extraTextures.forEach((texture) => texture.dispose());
   }
 }

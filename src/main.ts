@@ -1,24 +1,34 @@
 import * as THREE from 'three';
-import { CHARACTERS, CHARACTER_BY_ID, EAGLE_CATCH, EAGLE_WARN, SAVE_KEY } from './config';
+import { CHARACTERS, CHARACTER_BY_ID, EAGLE_CATCH, EAGLE_WARN } from './config';
 import { Sfx } from './audio';
-import {
-  buildCharacterThumbnails,
-  CharacterTemplates,
-  instantiate,
-  loadCharacters,
-  loadProp,
-} from './models';
+import { buildCharacterThumbnails, type CharacterTemplates, type GameAssets, loadGameAssets } from './models';
 import { Player } from './player';
 import { World } from './world';
-import { applyLighting, box, mergeParts, SKY_PALETTES, SkySystem } from './visuals';
+import { applyLighting, SKY_PALETTES, SkySystem } from './visuals';
+import {
+  SAVE_KEY,
+  WELCOME_COINS,
+  allCharactersUnlocked,
+  persistSave,
+  readSave,
+  recordRun,
+  type SaveData,
+} from './save';
+import { directionForDrag, directionMeta, type MoveDirection } from './input';
+import { createStage, setStageCharacter, type Stage } from './stage';
+import { Particles } from './particles';
+import { THEMES, themeIndexForRow, themeForRow } from './themes';
 
-type GameState = 'loading' | 'menu' | 'playing' | 'paused' | 'dying' | 'over';
+type GameState = 'loading' | 'menu' | 'playing' | 'paused' | 'dying' | 'over' | 'error';
+type Modal = 'shop' | 'records' | 'tutorial';
 
-interface SaveData {
-  coins: number;
-  best: number;
-  character: string;
-  unlocked: string[];
+interface ChargeState {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  startedAt: number;
+  amount: number;
+  dir: MoveDirection;
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -28,9 +38,13 @@ const menuEl = $('menu');
 const shopEl = $('shop');
 const pauseEl = $('pause');
 const overEl = $('over');
+const tutorialEl = $('tutorial');
+const recordsEl = $('records');
+const bootErrorEl = $('boot-error');
 const hudCoinsEl = $('hud-coins');
 const scoreEl = $('score');
 const hudBestEl = $('hud-best');
+const coinPillEl = $('coin-pill');
 const menuCoinsEl = $('menu-coins');
 const menuBestEl = $('menu-best');
 const menuRosterEl = $('menu-roster');
@@ -38,9 +52,21 @@ const menuCharNameEl = $('menu-char-name');
 const menuCharLineEl = $('menu-char-line');
 const playBtn = $('play-btn') as HTMLButtonElement;
 const shopBtn = $('shop-btn') as HTMLButtonElement;
+const recordsBtn = $('records-btn') as HTMLButtonElement;
+const helpBtn = $('help-btn') as HTMLButtonElement;
 const shopGridEl = $('shop-grid');
 const shopCoinsEl = $('shop-coins');
 const shopCloseBtn = $('shop-close') as HTMLButtonElement;
+const recordsCloseBtn = $('records-close') as HTMLButtonElement;
+const recordsStatsEl = $('record-stats');
+const scoreListEl = $('score-list');
+const tutorialStartBtn = $('tutorial-start') as HTMLButtonElement;
+const tutorialCloseBtn = $('tutorial-close') as HTMLButtonElement;
+const welcomeNoteEl = $('welcome-note');
+const bootProgressEl = $('boot-progress');
+const bootProgressFillEl = $('boot-progress-fill');
+const reloadBtn = $('reload-btn') as HTMLButtonElement;
+const bootExitBtn = $('boot-exit') as HTMLButtonElement;
 const pauseBtn = $('pause-btn') as HTMLButtonElement;
 const soundBtn = $('sound-btn') as HTMLButtonElement;
 const resumeBtn = $('resume-btn') as HTMLButtonElement;
@@ -56,46 +82,33 @@ const finalCoinsEl = $('final-coins');
 const finalBestEl = $('final-best');
 const newRecordEl = $('new-record');
 const eagleWarningEl = $('eagle-warning');
+const trainWarningEl = $('train-warning');
 const chargeHudEl = $('charge-hud');
 const chargeOrbEl = $('charge-orb');
 const chargeArrowEl = $('charge-arrow');
 const chargeLabelEl = $('charge-label');
 const toastEl = $('toast');
 
-/* ------------------------------------------------------------------ save */
+const TUTORIAL_KEY = 'crossy-road-tutorial-v1';
+let isNewPlayer = false;
+try {
+  isNewPlayer = localStorage.getItem(SAVE_KEY) === null;
+} catch {}
+let save: SaveData = readSave();
 
-function defaultSave(): SaveData {
-  return { coins: 0, best: 0, character: 'chicken', unlocked: ['chicken'] };
-}
-
-function readSave(): SaveData {
+function tutorialSeen(): boolean {
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
-    if (!raw) return defaultSave();
-    const parsed = JSON.parse(raw) as Partial<SaveData>;
-    const save = defaultSave();
-    if (Number.isFinite(parsed.coins)) save.coins = Math.max(0, Math.floor(parsed.coins!));
-    if (Number.isFinite(parsed.best)) save.best = Math.max(0, Math.floor(parsed.best!));
-    if (Array.isArray(parsed.unlocked)) {
-      const valid = parsed.unlocked.filter((id): id is string => typeof id === 'string' && CHARACTER_BY_ID.has(id));
-      save.unlocked = [...new Set(['chicken', ...valid])];
-    }
-    if (typeof parsed.character === 'string' && CHARACTER_BY_ID.has(parsed.character) && save.unlocked.includes(parsed.character)) {
-      save.character = parsed.character;
-    }
-    return save;
+    return localStorage.getItem(TUTORIAL_KEY) === '1';
   } catch {
-    return defaultSave();
+    return true;
   }
 }
 
-function persistSave(): void {
+function markTutorialSeen(): void {
   try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify(save));
+    localStorage.setItem(TUTORIAL_KEY, '1');
   } catch {}
 }
-
-let save = readSave();
 
 /* ------------------------------------------------------------------ renderer + scene */
 
@@ -121,50 +134,115 @@ fill.position.set(16, 8, -12);
 scene.add(fill);
 
 const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 500);
+camera.position.set(0, 3.15, 5.4);
+camera.lookAt(-0.9, 1.15, 0);
+
+const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+let reducedMotion = motionQuery.matches;
+motionQuery.addEventListener?.('change', (event) => {
+  reducedMotion = event.matches;
+  if (player) player.reducedMotion = reducedMotion;
+});
 
 const sfx = new Sfx();
+
 let state: GameState = 'loading';
-let world: World;
-let player: Player;
-let templates: CharacterTemplates;
-let coinTemplate: THREE.Object3D;
-let eagleTemplate: THREE.Object3D;
-let thumbs: Record<string, string> = {};
-let stage: { group: THREE.Group; holder: THREE.Group; coins: THREE.Group; charId: string } | null = null;
+let world: World | null = null;
+let player: Player | null = null;
+let templates: CharacterTemplates = {};
+let coinTemplate: THREE.Object3D | null = null;
+let eagleTemplate: THREE.Object3D | null = null;
+let stage: Stage | null = null;
+let particles: Particles | null = null;
 let eagleGroup: THREE.Group | null = null;
+let thumbs: Record<string, string> = {};
+let bootStarted = false;
 
 let furthestRow = 0;
 let idleTime = 0;
 let runCoins = 0;
+let lastRunCoins = 0;
 let deathTimer = 0;
 let shake = 0;
 let milestone = 25;
+let nextCoinMilestone = 10;
+let lastThemeIndex = 0;
+let recordRow = 0;
+let recordPassed = false;
+let recordCelebrated = false;
 let menuTime = 0;
 let toastTimer = 0;
+let toastQueue: string[] = [];
+let toastShowing = false;
+let trainWarningTimer = 0;
+let trainSteamCooldown = 0;
 let debugNoEagle = false;
+let activeModal: Modal | null = null;
+let modalReturnFocus: HTMLElement | null = null;
+let charge: ChargeState | null = null;
+let chargeFullPlayed = false;
 
-/* ------------------------------------------------------------------ UI helpers */
-
-function setState(next: GameState): void {
-  state = next;
-  document.body.className = `state-${next}`;
-  menuEl.hidden = !(next === 'menu' || next === 'loading');
-  pauseEl.hidden = next !== 'paused';
-  overEl.hidden = next !== 'over';
-  if (next !== 'menu' && next !== 'loading') shopEl.hidden = true;
-}
+/* ------------------------------------------------------------------ ui helpers */
 
 function format(n: number): string {
   return Math.floor(n).toLocaleString('zh-CN');
 }
 
 function toast(text: string): void {
-  toastEl.textContent = text;
+  toastQueue.push(text);
+  if (toastShowing) return;
+  showNextToast();
+}
+
+function showNextToast(): void {
+  const next = toastQueue.shift();
+  if (!next) {
+    toastShowing = false;
+    toastEl.hidden = true;
+    return;
+  }
+  toastShowing = true;
+  toastEl.textContent = next;
   toastEl.hidden = false;
   window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {
     toastEl.hidden = true;
+    toastShowing = false;
+    if (toastQueue.length > 0) window.setTimeout(showNextToast, 120);
   }, 1600);
+}
+
+function clearToasts(): void {
+  toastQueue = [];
+  toastShowing = false;
+  window.clearTimeout(toastTimer);
+  toastEl.hidden = true;
+}
+
+function bump(el: HTMLElement): void {
+  el.classList.remove('bump');
+  void el.offsetWidth;
+  el.classList.add('bump');
+  window.setTimeout(() => el.classList.remove('bump'), 320);
+}
+
+function vibrate(ms: number): void {
+  try {
+    if (navigator.userActivation?.isActive) navigator.vibrate(ms);
+  } catch {}
+}
+
+function showTrainWarning(): void {
+  trainWarningEl.hidden = false;
+  window.clearTimeout(trainWarningTimer);
+  trainWarningTimer = window.setTimeout(() => {
+    trainWarningEl.hidden = true;
+  }, 2300);
+}
+
+function hideTrainWarning(): void {
+  window.clearTimeout(trainWarningTimer);
+  trainWarningEl.hidden = true;
 }
 
 function updateSoundButton(): void {
@@ -193,6 +271,13 @@ function updateHud(force = false): void {
   }
 }
 
+function updateBootProgress(loaded: number, total: number): void {
+  const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+  bootProgressFillEl.style.width = `${percent}%`;
+  bootProgressEl.setAttribute('aria-valuenow', String(percent));
+  playBtn.textContent = total > 0 ? `正在载入角色 ${loaded} / ${total}…` : '正在准备角色…';
+}
+
 function updateMenuUI(): void {
   menuCoinsEl.textContent = format(save.coins);
   menuBestEl.textContent = format(save.best);
@@ -200,93 +285,80 @@ function updateMenuUI(): void {
   const character = CHARACTER_BY_ID.get(save.character) ?? CHARACTERS[0];
   menuCharNameEl.textContent = character.name;
   menuCharLineEl.textContent = character.line;
-  if (stage && stage.charId !== character.id) setStageCharacter(character.id);
+  if (stage && templates[character.id] && stage.charId !== character.id) {
+    setStageCharacter(stage, templates, character.id);
+  }
 }
 
-/* ------------------------------------------------------------------ stage */
+/* ------------------------------------------------------------------ focus / modal */
 
-function createStage(coin: THREE.Object3D): { group: THREE.Group; holder: THREE.Group; coins: THREE.Group; charId: string } {
-  const group = new THREE.Group();
-  group.visible = false;
+function focusable(root: ParentNode): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+    .filter((element) => !element.closest('[hidden]'));
+}
 
-  const parts: THREE.BufferGeometry[] = [];
-  parts.push(box(7.6, 0.62, 5.3, 0, -0.31, 0, 0x77c54d));
-  parts.push(box(7.34, 0.26, 5.06, 0, -0.74, 0, 0x7a5a35));
-  for (let x = -3.4; x <= 3.4; x += 0.85) {
-    for (let z = -2.3; z <= 2.3; z += 0.77) {
-      const color = ((Math.round(x * 10) + Math.round(z * 10)) % 2 === 0) ? 0x7fcf55 : 0x74c14b;
-      parts.push(box(0.82, 0.025, 0.74, x, 0.012, z, color));
+function modalElement(which: Modal): HTMLElement {
+  return which === 'shop' ? shopEl : which === 'records' ? recordsEl : tutorialEl;
+}
+
+function openModal(which: Modal, focusTarget?: HTMLElement): void {
+  if (activeModal === which) return;
+  modalReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  activeModal = which;
+  shopEl.hidden = which !== 'shop';
+  recordsEl.hidden = which !== 'records';
+  tutorialEl.hidden = which !== 'tutorial';
+  menuEl.setAttribute('inert', '');
+  const target = focusTarget ?? focusable(modalElement(which))[0] ?? null;
+  window.setTimeout(() => target?.focus(), 30);
+}
+
+function closeModal(restoreFocus = true): void {
+  if (!activeModal) return;
+  const previous = modalReturnFocus;
+  activeModal = null;
+  shopEl.hidden = true;
+  recordsEl.hidden = true;
+  tutorialEl.hidden = true;
+  menuEl.removeAttribute('inert');
+  modalReturnFocus = null;
+  if (restoreFocus) {
+    const fallback = state === 'menu' ? playBtn : null;
+    const target = previous && previous.isConnected && !previous.closest('[hidden]') ? previous : fallback;
+    window.setTimeout(() => target?.focus(), 30);
+  }
+}
+
+function activeOverlay(): HTMLElement | null {
+  if (activeModal) return modalElement(activeModal);
+  if (state === 'paused') return pauseEl;
+  if (state === 'over') return overEl;
+  if (state === 'error') return bootErrorEl;
+  return null;
+}
+
+function trapTab(event: KeyboardEvent): boolean {
+  const overlay = activeOverlay();
+  if (!overlay) return false;
+  const items = focusable(overlay);
+  if (items.length === 0) return false;
+  const active = document.activeElement as HTMLElement | null;
+  const index = active ? items.indexOf(active) : -1;
+  if (event.shiftKey) {
+    if (index <= 0) {
+      event.preventDefault();
+      items[items.length - 1].focus();
+      return true;
     }
+  } else if (index === -1 || index === items.length - 1) {
+    event.preventDefault();
+    items[0].focus();
+    return true;
   }
-
-  // A pair of chunky toy trees.
-  for (const [tx, tz, scale] of [[-2.8, -1.55, 1.15], [2.75, -1.5, 0.9]] as const) {
-    parts.push(box(0.20 * scale, 0.52 * scale, 0.20 * scale, tx, 0.26 * scale, tz, 0x8a5a33));
-    parts.push(box(0.74 * scale, 0.46 * scale, 0.74 * scale, tx, 0.70 * scale, tz, 0x45a23d));
-    parts.push(box(0.50 * scale, 0.34 * scale, 0.50 * scale, tx, 1.03 * scale, tz, 0x52b048));
-    parts.push(box(0.24 * scale, 0.16 * scale, 0.24 * scale, tx, 1.23 * scale, tz, 0x5bbd50));
-  }
-  for (const [bx, bz] of [[2.1, 1.4], [-2.3, 1.2], [2.5, -2.1]] as const) {
-    parts.push(box(0.32, 0.24, 0.30, bx, 0.12, bz, 0x3d9b38));
-    parts.push(box(0.24, 0.20, 0.24, bx + 0.12, 0.14, bz + 0.04, 0x4caf46));
-  }
-  for (const [fx, fz] of [[-1.4, 1.9], [0.6, 2.1], [1.7, 1.7], [-0.2, -2.05]] as const) {
-    parts.push(box(0.04, 0.22, 0.04, fx, 0.11, fz, 0x3d7d2f));
-    parts.push(box(0.12, 0.09, 0.12, fx, 0.26, fz, 0xffd34a));
-  }
-
-  // White picket fence along the back.
-  for (let x = -3.4; x <= 3.4; x += 0.85) {
-    parts.push(box(0.10, 0.62, 0.08, x, 0.31, -2.52, 0xf7f1dd));
-    parts.push(box(0.10, 0.14, 0.08, x, 0.70, -2.52, 0xf7f1dd));
-  }
-  parts.push(box(6.95, 0.09, 0.06, 0, 0.42, -2.52, 0xf7f1dd));
-
-  const staticMesh = new THREE.Mesh(mergeParts(parts), new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.90,
-    metalness: 0,
-    flatShading: true,
-  }));
-  group.add(staticMesh);
-
-  const pedestal = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.15, 1.28, 0.20, 8),
-    new THREE.MeshStandardMaterial({ color: 0xe2d4a8, roughness: 0.72, metalness: 0.02, flatShading: true }),
-  );
-  pedestal.position.y = 0.10;
-  group.add(pedestal);
-
-  const holder = new THREE.Group();
-  holder.position.y = 0.20;
-  group.add(holder);
-
-  const coins = new THREE.Group();
-  const coinSpots = [[-2.25, 1.45, -0.9], [2.3, 1.30, 0.15], [0.2, 1.55, -1.75]] as const;
-  for (let i = 0; i < coinSpots.length; i++) {
-    const mesh = coin.clone(true);
-    mesh.scale.setScalar(0.82);
-    mesh.position.set(coinSpots[i][0], coinSpots[i][1], coinSpots[i][2]);
-    coins.add(mesh);
-  }
-  group.add(coins);
-
-  scene.add(group);
-  return { group, holder, coins, charId: '' };
+  return false;
 }
 
-function setStageCharacter(id: string): void {
-  if (!stage) return;
-  const template = templates[id];
-  if (!template) return;
-  stage.holder.clear();
-  const model = instantiate(template);
-  model.scale.setScalar(1.7);
-  stage.holder.add(model);
-  stage.charId = id;
-}
-
-/* ------------------------------------------------------------------ shop */
+/* ------------------------------------------------------------------ menus */
 
 function renderShop(): void {
   shopCoinsEl.textContent = format(save.coins);
@@ -298,7 +370,6 @@ function renderShop(): void {
     const card = document.createElement('button');
     card.type = 'button';
     card.className = `shop-card${selected ? ' selected' : ''}${unlocked ? '' : ' locked'}${!unlocked && !affordable ? ' unaffordable' : ''}`;
-    card.style.setProperty('--accent', character.color);
 
     const thumb = document.createElement('div');
     thumb.className = 'shop-thumb';
@@ -309,7 +380,7 @@ function renderShop(): void {
     if (!unlocked) {
       const lock = document.createElement('span');
       lock.className = 'thumb-lock';
-      lock.textContent = '?';
+      lock.textContent = '待解锁';
       thumb.appendChild(lock);
     }
     card.appendChild(thumb);
@@ -342,7 +413,7 @@ function renderShop(): void {
       if (unlocked) {
         if (!selected) {
           save.character = character.id;
-          persistSave();
+          persistSave(save);
           sfx.ui();
           updateMenuUI();
           renderShop();
@@ -357,153 +428,270 @@ function renderShop(): void {
       save.coins -= character.price;
       save.unlocked.push(character.id);
       save.character = character.id;
-      persistSave();
+      persistSave(save);
       sfx.buy();
       updateMenuUI();
       renderShop();
-      toast(`解锁 ${character.name}！`);
+      if (allCharactersUnlocked(save)) toast('全部角色已解锁！');
+      else toast(`解锁 ${character.name}！`);
     });
 
     shopGridEl.appendChild(card);
   }
 }
 
+function renderRecords(): void {
+  const stats = [
+    ['最高纪录', save.best],
+    ['跳跃局数', save.runs],
+    ['累计格数', save.totalRows],
+    ['累计金币', save.totalCoins],
+  ];
+  recordsStatsEl.innerHTML = stats
+    .map(([label, value]) => `<div><span>${label}</span><b>${format(value as number)}</b></div>`)
+    .join('');
+  scoreListEl.innerHTML = '';
+  if (save.topScores.length === 0) {
+    const empty = document.createElement('li');
+    empty.className = 'empty';
+    empty.textContent = '还没有纪录，去跑第一局吧。';
+    scoreListEl.appendChild(empty);
+    return;
+  }
+  save.topScores.forEach((score) => {
+    const item = document.createElement('li');
+    const value = document.createElement('b');
+    value.textContent = `${format(score)} 格`;
+    item.appendChild(value);
+    scoreListEl.appendChild(item);
+  });
+}
+
 function openShop(): void {
   if (state !== 'menu') return;
+  sfx.ensure();
   sfx.ui();
   renderShop();
-  shopEl.hidden = false;
+  openModal('shop', shopCloseBtn);
 }
 
-function closeShop(): void {
-  shopEl.hidden = true;
+function openRecords(): void {
+  if (state !== 'menu') return;
+  sfx.ensure();
   sfx.ui();
+  renderRecords();
+  openModal('records', recordsCloseBtn);
 }
 
-/* ------------------------------------------------------------------ game lifecycle */
+function showTutorial(welcome: boolean): void {
+  welcomeNoteEl.innerHTML = `新人礼物：<b>${WELCOME_COINS} 金币</b> 已经放进金币钱包。`;
+  welcomeNoteEl.hidden = !welcome;
+  tutorialStartBtn.textContent = state === 'menu' ? '开始过马路' : '知道了';
+  openModal('tutorial', tutorialStartBtn);
+}
+
+function closeTutorial(): void {
+  markTutorialSeen();
+  closeModal(true);
+}
+
+/* ------------------------------------------------------------------ state + game flow */
+
+function setState(next: GameState): void {
+  state = next;
+  document.body.className = `state-${next}`;
+  menuEl.hidden = !(next === 'menu' || next === 'loading');
+  pauseEl.hidden = next !== 'paused';
+  overEl.hidden = next !== 'over';
+  bootErrorEl.hidden = next !== 'error';
+  if (next !== 'menu' && next !== 'loading') {
+    shopEl.hidden = true;
+    recordsEl.hidden = true;
+    tutorialEl.hidden = true;
+    activeModal = null;
+    menuEl.removeAttribute('inert');
+  }
+  if (next === 'paused') window.setTimeout(() => resumeBtn.focus(), 60);
+  if (next === 'over') window.setTimeout(() => againBtn.focus(), 60);
+  if (next === 'error') window.setTimeout(() => reloadBtn.focus(), 60);
+}
 
 function setVisibleGameplay(visible: boolean): void {
-  if (!world || !player) return;
-  world.setVisible(visible);
-  player.root.visible = visible;
-  player.shadow.visible = visible;
+  if (world) world.setVisible(visible);
+  if (player) {
+    player.root.visible = visible;
+    player.shadow.visible = visible;
+  }
   if (stage) stage.group.visible = !visible;
   if (eagleGroup) eagleGroup.visible = false;
   eagleWarningEl.hidden = true;
+  hideTrainWarning();
+  if (!visible) particles?.clear();
 }
 
 function enterMenu(): void {
   cancelCharge();
+  sfx.stopAmbient();
+  closeModal(false);
   setVisibleGameplay(false);
   setState('menu');
   updateMenuUI();
+  window.setTimeout(() => playBtn.focus(), 60);
 }
 
 function snapCamera(): void {
+  if (!player) return;
   camera.position.set(player.x * 0.92, 9.6, player.root.position.z + 5.4);
   camera.lookAt(player.x * 0.92, 0.15, player.root.position.z - 2.6);
 }
 
 function startRun(): void {
-  if (!world || !player || state === 'loading' || !shopEl.hidden) return;
+  if (!world || !player || state === 'loading' || state === 'error' || activeModal === 'shop' || activeModal === 'records') return;
+  if (activeModal === 'tutorial') closeTutorial();
+  clearToasts();
   cancelCharge();
   sfx.ensure();
   sfx.start();
+  sfx.startAmbient();
   player.setCharacter(templates[save.character]);
+  player.reducedMotion = reducedMotion;
   player.reset();
+  recordRow = save.best > 0 ? save.best + 1 : 0;
+  world.setRecordRow(recordRow);
   world.reset();
   setVisibleGameplay(true);
   furthestRow = 0;
   idleTime = 0;
   runCoins = 0;
+  lastRunCoins = 0;
   deathTimer = 0;
   shake = 0;
   milestone = 25;
+  nextCoinMilestone = 10;
+  lastThemeIndex = 0;
+  recordPassed = false;
+  recordCelebrated = false;
   lastScore = -1;
   lastCoins = -1;
   lastBest = -1;
   setState('playing');
   updateHud(true);
   snapCamera();
+  particles?.clear();
   if (eagleGroup) eagleGroup.visible = false;
   eagleWarningEl.hidden = true;
+  hideTrainWarning();
+  window.setTimeout(() => canvas.focus(), 30);
 }
 
 function bankRunCoins(): void {
   if (runCoins > 0) {
     save.coins += runCoins;
+    save.totalCoins += runCoins;
     runCoins = 0;
-    persistSave();
+    persistSave(save);
+  }
+}
+
+function dustColors(themeId: string): number[] {
+  switch (themeId) {
+    case 'snow':
+      return [0xf4fbfd, 0xd7e8ee, 0xffffff];
+    case 'desert':
+      return [0xe3c47a, 0xc4a058, 0xf0d99e];
+    case 'autumn':
+      return [0xc2a857, 0x8f5d2f, 0xe0b865];
+    case 'city':
+      return [0x9aa89b, 0x768273, 0xc3c9c0];
+    default:
+      return [0xd9c69a, 0xc1ab7c, 0xf2e7c7];
   }
 }
 
 function transitionDeath(cause: 'car' | 'train' | 'water' | 'eagle'): void {
-  if (state !== 'playing') return;
+  if (state !== 'playing' || !player) return;
   cancelCharge();
+  sfx.stopAmbient();
   if (!player.dead) player.die(cause);
   setState('dying');
   deathTimer = 0;
+  eagleWarningEl.hidden = true;
+  hideTrainWarning();
+  const px = player.root.position.x;
+  const py = Math.max(0, player.y);
+  const pz = player.root.position.z;
   if (cause === 'car' || cause === 'train') {
-    shake = 1;
+    shake = reducedMotion ? 0 : 1;
     sfx.crash();
+    if (cause === 'car') sfx.horn();
+    particles?.dust(px, py + 0.1, pz, reducedMotion ? 4 : 10, [0x9a9a92, 0xd9c69a, 0x6c6c66]);
+    particles?.confetti(px, py + 0.4, pz, reducedMotion ? 8 : 18);
   } else if (cause === 'water') {
     sfx.splash();
+    particles?.splash(px, py, pz);
   } else {
     sfx.eagle();
+    particles?.feathers(px, py + 0.4, pz);
+    shake = reducedMotion ? 0 : 0.35;
   }
-  if (eagleGroup && cause === 'eagle') {
-    eagleGroup.visible = true;
-  }
+  if (eagleGroup && cause === 'eagle') eagleGroup.visible = true;
 }
 
 function showGameOver(): void {
-  const record = furthestRow > save.best;
-  if (record) save.best = furthestRow;
-  bankRunCoins();
-  persistSave();
-  finalScoreEl.textContent = format(furthestRow);
-  finalRowsEl.textContent = format(furthestRow);
+  if (state === 'over') return;
+  const score = furthestRow;
+  const coins = runCoins;
+  const isRecord = score > save.best;
+  save.coins += coins;
+  recordRun(save, score, coins);
+  persistSave(save);
+  lastRunCoins = coins;
+  runCoins = 0;
+  finalScoreEl.textContent = format(score);
+  finalRowsEl.textContent = format(score);
   finalCoinsEl.textContent = `+${format(lastRunCoins)}`;
   finalBestEl.textContent = format(save.best);
-  newRecordEl.hidden = !record;
+  newRecordEl.hidden = !isRecord;
   const labels: Record<string, string> = {
     car: '被车撞飞了',
     train: '被火车撞飞了',
     water: '掉进河里了',
     eagle: '被老鹰叼走了',
   };
-  overEyebrow.innerHTML = `<span class="dot"></span> ${labels[player.deathCause ?? 'car']}`;
+  overEyebrow.innerHTML = `<span class="dot"></span> ${labels[player?.deathCause ?? 'car']}`;
   if (eagleGroup) eagleGroup.visible = false;
   eagleWarningEl.hidden = true;
+  hideTrainWarning();
+  sfx.stopAmbient();
   setState('over');
   updateHud(true);
-  if (record) sfx.record();
-}
-
-let lastRunCoins = 0;
-
-function restartFromOver(): void {
-  startRun();
+  if (isRecord && !recordCelebrated) sfx.record();
 }
 
 function pauseRun(): void {
   if (state !== 'playing') return;
   cancelCharge();
+  sfx.stopAmbient();
   setState('paused');
   eagleWarningEl.hidden = true;
+  hideTrainWarning();
   updateHud(true);
 }
 
 function resumeRun(): void {
   if (state !== 'paused') return;
   setState('playing');
+  sfx.startAmbient();
+  window.setTimeout(() => canvas.focus(), 30);
 }
 
 function exitToHub(): void {
   cancelCharge();
+  sfx.stopAmbient();
   if (runCoins > 0 && (state === 'paused' || state === 'playing')) {
     save.coins += runCoins;
-    persistSave();
+    save.totalCoins += runCoins;
+    persistSave(save);
     runCoins = 0;
   }
   if (window.parent !== window) {
@@ -514,52 +702,20 @@ function exitToHub(): void {
   else window.location.reload();
 }
 
-/* ------------------------------------------------------------------ input */
+/* ------------------------------------------------------------------ charge + input */
 
-interface ChargeState {
-  pointerId: number;
-  startX: number;
-  startY: number;
-  startedAt: number;
-  amount: number;
-  dx: number;
-  dz: number;
-}
-
-let charge: ChargeState | null = null;
-
-function hop(dx: number, dz: number): void {
-  if (state !== 'playing' || !player) return;
+function hop(dx: number, dz: number, chargePower = 0): void {
+  if (state !== 'playing' || !player || !world) return;
   const result = player.tryMove(dx, dz, world);
-  if (result === 'moved') sfx.hop();
+  if (result === 'moved') sfx.characterHop(save.character, chargePower);
   else if (result === 'blocked') sfx.bump();
 }
 
-function directionForDrag(dx: number, dy: number): { dx: number; dz: number } {
-  const threshold = 16;
-  if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > threshold) {
-    return { dx: dx < 0 ? -1 : 1, dz: 0 };
-  }
-  if (dy > threshold) return { dx: 0, dz: -1 };
-  return { dx: 0, dz: 1 };
-}
-
-function updateChargeDirection(dir: { dx: number; dz: number }): void {
-  let arrow = '↑';
-  let label = '松手向前跳';
-  if (dir.dz < 0) {
-    arrow = '↓';
-    label = '松手向后跳';
-  } else if (dir.dx > 0) {
-    arrow = '→';
-    label = '松手向右跳';
-  } else if (dir.dx < 0) {
-    arrow = '←';
-    label = '松手向左跳';
-  }
-  chargeArrowEl.textContent = arrow;
-  chargeLabelEl.textContent = label;
-  if (player) player.setChargeDirection(dir.dx, dir.dz);
+function updateChargeDirection(dir: MoveDirection): void {
+  const meta = directionMeta(dir);
+  chargeArrowEl.textContent = meta.arrow;
+  chargeLabelEl.textContent = meta.label;
+  player?.setChargeDirection(dir.dx, dir.dz);
 }
 
 function beginCharge(event: PointerEvent): void {
@@ -570,14 +726,15 @@ function beginCharge(event: PointerEvent): void {
     startY: event.clientY,
     startedAt: performance.now(),
     amount: 0,
-    dx: 0,
-    dz: 1,
+    dir: { dx: 0, dz: 1 },
   };
+  chargeFullPlayed = false;
   player.beginCharge();
-  updateChargeDirection({ dx: 0, dz: 1 });
+  updateChargeDirection(charge.dir);
   chargeOrbEl.style.setProperty('--charge', '0%');
   chargeHudEl.classList.remove('is-full');
   chargeHudEl.hidden = false;
+  sfx.chargeStart();
   try {
     canvas.setPointerCapture(event.pointerId);
   } catch {}
@@ -586,24 +743,77 @@ function beginCharge(event: PointerEvent): void {
 function updateCharge(): void {
   if (!charge) return;
   charge.amount = Math.min(1, (performance.now() - charge.startedAt) / 520);
-  player.setCharge(charge.amount);
+  player?.setCharge(charge.amount);
   chargeOrbEl.style.setProperty('--charge', `${Math.round(charge.amount * 100)}%`);
-  chargeHudEl.classList.toggle('is-full', charge.amount >= 0.999);
+  const full = charge.amount >= 0.999;
+  chargeHudEl.classList.toggle('is-full', full);
+  if (full && !chargeFullPlayed) {
+    chargeFullPlayed = true;
+    sfx.chargeFull();
+    vibrate(12);
+  }
 }
 
 function finishCharge(commit: boolean): void {
   if (!charge) return;
-  const dir = { dx: charge.dx, dz: charge.dz };
+  const { dir, amount } = charge;
   charge = null;
-  if (player) player.endCharge();
+  player?.endCharge();
   chargeHudEl.hidden = true;
   chargeHudEl.classList.remove('is-full');
-  if (commit && state === 'playing') hop(dir.dx, dir.dz);
+  if (!commit || state !== 'playing') return;
+  if (amount > 0.85 && !reducedMotion) shake = Math.max(shake, 0.08);
+  if (amount > 0.9) {
+    particles?.dust(player ? player.root.position.x : 0, player ? player.y + 0.02 : 0.02, player ? player.root.position.z : 0, 9, [0xffe28a, 0xffd447, 0xd9c69a]);
+    vibrate(16);
+  }
+  hop(dir.dx, dir.dz, amount);
 }
 
 function cancelCharge(): void {
   finishCharge(false);
 }
+
+canvas.addEventListener('pointerdown', (event) => {
+  if (state !== 'playing') return;
+  event.preventDefault();
+  beginCharge(event);
+});
+
+canvas.addEventListener('pointermove', (event) => {
+  if (!charge || event.pointerId !== charge.pointerId) return;
+  const dir = directionForDrag(event.clientX - charge.startX, event.clientY - charge.startY);
+  charge.dir = dir;
+  updateChargeDirection(dir);
+});
+
+canvas.addEventListener('pointerup', (event) => {
+  if (!charge || event.pointerId !== charge.pointerId) return;
+  const dir = directionForDrag(event.clientX - charge.startX, event.clientY - charge.startY);
+  charge.dir = dir;
+  updateChargeDirection(dir);
+  finishCharge(true);
+});
+
+canvas.addEventListener('pointercancel', (event) => {
+  if (!charge || event.pointerId !== charge.pointerId) return;
+  cancelCharge();
+});
+
+canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+window.addEventListener('blur', cancelCharge);
+
+$('touch-pad').addEventListener('pointerdown', (event) => {
+  const target = (event.target as HTMLElement).closest('[data-dir]') as HTMLElement | null;
+  if (!target) return;
+  event.preventDefault();
+  cancelCharge();
+  const dir = target.dataset.dir;
+  if (dir === 'up') hop(0, 1);
+  else if (dir === 'down') hop(0, -1);
+  else if (dir === 'left') hop(-1, 0);
+  else if (dir === 'right') hop(1, 0);
+});
 
 window.addEventListener('keydown', (event) => {
   const code = event.code;
@@ -612,6 +822,7 @@ window.addEventListener('keydown', (event) => {
     'Space', 'Enter', 'KeyP', 'Escape', 'KeyR', 'KeyM',
   ].includes(code);
   if (handled) event.preventDefault();
+  if (event.key === 'Tab' && trapTab(event)) return;
 
   if (code === 'KeyM') {
     sfx.toggle();
@@ -621,19 +832,17 @@ window.addEventListener('keydown', (event) => {
 
   if (event.repeat) return;
 
+  if (activeModal) {
+    if (code === 'Escape') {
+      if (activeModal === 'tutorial') closeTutorial();
+      else closeModal(true);
+    }
+    return;
+  }
+
   if (code === 'Escape') {
-    if (!shopEl.hidden) {
-      closeShop();
-      return;
-    }
-    if (state === 'playing') {
-      pauseRun();
-      return;
-    }
-    if (state === 'paused') {
-      resumeRun();
-      return;
-    }
+    if (state === 'playing') pauseRun();
+    else if (state === 'paused') resumeRun();
     return;
   }
 
@@ -649,7 +858,7 @@ window.addEventListener('keydown', (event) => {
       return;
     }
     if (state === 'over') {
-      restartFromOver();
+      startRun();
       return;
     }
     if (state === 'paused') {
@@ -663,7 +872,7 @@ window.addEventListener('keydown', (event) => {
   }
 
   if (code === 'KeyR') {
-    if (state === 'over') restartFromOver();
+    if (state === 'over') startRun();
     else if (state === 'paused') startRun();
     return;
   }
@@ -675,53 +884,23 @@ window.addEventListener('keydown', (event) => {
   else if (code === 'ArrowRight' || code === 'KeyD') hop(1, 0);
 });
 
-canvas.addEventListener('pointerdown', (event) => {
-  if (state !== 'playing') return;
-  event.preventDefault();
-  beginCharge(event);
-});
-
-canvas.addEventListener('pointermove', (event) => {
-  if (!charge || event.pointerId !== charge.pointerId) return;
-  const dir = directionForDrag(event.clientX - charge.startX, event.clientY - charge.startY);
-  charge.dx = dir.dx;
-  charge.dz = dir.dz;
-  updateChargeDirection(dir);
-});
-
-canvas.addEventListener('pointerup', (event) => {
-  if (!charge || event.pointerId !== charge.pointerId) return;
-  const dir = directionForDrag(event.clientX - charge.startX, event.clientY - charge.startY);
-  charge.dx = dir.dx;
-  charge.dz = dir.dz;
-  updateChargeDirection(dir);
-  finishCharge(true);
-});
-
-canvas.addEventListener('pointercancel', (event) => {
-  if (!charge || event.pointerId !== charge.pointerId) return;
-  cancelCharge();
-});
-
-window.addEventListener('blur', cancelCharge);
-
-$('touch-pad').addEventListener('pointerdown', (event) => {
-  const target = (event.target as HTMLElement).closest('[data-dir]') as HTMLElement | null;
-  if (!target) return;
-  event.preventDefault();
-  cancelCharge();
-  const dir = target.dataset.dir;
-  if (dir === 'up') hop(0, 1);
-  else if (dir === 'down') hop(0, -1);
-  else if (dir === 'left') hop(-1, 0);
-  else if (dir === 'right') hop(1, 0);
-});
-
-/* ------------------------------------------------------------------ UI wiring */
+/* ------------------------------------------------------------------ ui wiring */
 
 playBtn.addEventListener('click', startRun);
 shopBtn.addEventListener('click', openShop);
-shopCloseBtn.addEventListener('click', closeShop);
+recordsBtn.addEventListener('click', openRecords);
+helpBtn.addEventListener('click', () => {
+  if (state !== 'menu') return;
+  showTutorial(false);
+});
+shopCloseBtn.addEventListener('click', () => closeModal(true));
+recordsCloseBtn.addEventListener('click', () => closeModal(true));
+tutorialStartBtn.addEventListener('click', () => {
+  markTutorialSeen();
+  closeModal(false);
+  startRun();
+});
+tutorialCloseBtn.addEventListener('click', closeTutorial);
 exitBtn.addEventListener('click', exitToHub);
 pauseBtn.addEventListener('click', () => {
   if (state === 'playing') pauseRun();
@@ -734,29 +913,31 @@ soundBtn.addEventListener('click', () => {
 resumeBtn.addEventListener('click', resumeRun);
 pauseRestartBtn.addEventListener('click', startRun);
 pauseExitBtn.addEventListener('click', exitToHub);
-againBtn.addEventListener('click', restartFromOver);
-overMenuBtn.addEventListener('click', () => {
-  lastRunCoins = 0;
-  enterMenu();
-});
+againBtn.addEventListener('click', startRun);
+overMenuBtn.addEventListener('click', enterMenu);
+reloadBtn.addEventListener('click', () => window.location.reload());
+bootExitBtn.addEventListener('click', exitToHub);
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && state === 'playing') pauseRun();
 });
 
-/* ------------------------------------------------------------------ camera */
+/* ------------------------------------------------------------------ camera + eagle */
 
 function updateGameCamera(dt: number): void {
+  if (!player) return;
   const px = player.root.position.x;
   const pz = player.root.position.z;
   const follow = 1 - Math.exp(-dt * 6.5);
   camera.position.x += (px * 0.92 - camera.position.x) * follow;
   camera.position.z += (pz + 5.4 - camera.position.z) * follow;
   camera.position.y += (9.6 - camera.position.y) * follow;
-  if (shake > 0) {
+  if (shake > 0 && !reducedMotion) {
     shake = Math.max(0, shake - dt * 3.2);
     camera.position.x += (Math.random() - 0.5) * shake * 0.36;
     camera.position.y += (Math.random() - 0.5) * shake * 0.20;
+  } else {
+    shake = 0;
   }
   camera.lookAt(px * 0.92, 0.15, pz - 2.6);
 }
@@ -777,10 +958,8 @@ function updateMenuCamera(dt: number): void {
   }
 }
 
-/* ------------------------------------------------------------------ eagle */
-
 function updateEagle(): void {
-  if (!eagleGroup) return;
+  if (!eagleGroup || !player) return;
   if (state === 'playing' && idleTime > EAGLE_WARN) {
     const t = performance.now() * 0.001;
     eagleGroup.visible = true;
@@ -806,7 +985,7 @@ function updateEagle(): void {
 const clock = new THREE.Clock();
 
 function paletteIndex(): number {
-  if (state === 'menu' || state === 'loading') return 1;
+  if (state === 'menu' || state === 'loading' || state === 'error') return 1;
   return (Math.floor(furthestRow / 55) + 1) % SKY_PALETTES.length;
 }
 
@@ -814,28 +993,28 @@ function frame(): void {
   requestAnimationFrame(frame);
   const dt = Math.min(clock.getDelta(), 0.05);
 
-  if (state === 'loading') {
-    const palette = SKY_PALETTES[1];
-    sky.setPalette(palette);
+  if (state === 'loading' || state === 'error') {
+    sky.setPalette(SKY_PALETTES[1]);
     sky.update(dt, camera);
-    applyLighting(scene, hemi, sun, palette, dt);
+    applyLighting(scene, hemi, sun, SKY_PALETTES[1], dt);
     renderer.render(scene, camera);
     return;
   }
 
-  const phase = paletteIndex();
-  const palette = SKY_PALETTES[phase];
+  const palette = SKY_PALETTES[paletteIndex()];
   sky.setPalette(palette);
   sky.update(dt, camera);
   applyLighting(scene, hemi, sun, palette, dt);
 
   if (state === 'menu') {
     updateMenuCamera(dt);
+    particles?.update(dt);
     renderer.render(scene, camera);
     return;
   }
 
   if (state === 'playing' || state === 'dying') {
+    if (!world || !player) return;
     if (state === 'playing') {
       world.ensureRows(player.row);
       updateCharge();
@@ -843,14 +1022,51 @@ function frame(): void {
     world.update(dt);
     player.update(dt, world);
 
+    for (const event of player.takeEvents()) {
+      const colors = dustColors(themeForRow(event.type === 'jump' ? player.row : player.row).id);
+      particles?.dust(event.x, event.y + 0.02, event.z, event.type === 'jump' ? 3 : 7, colors);
+    }
+    particles?.update(dt);
+
     if (state === 'playing') {
       if (player.row > furthestRow) {
         furthestRow = player.row;
         idleTime = 0;
+
         if (furthestRow >= milestone) {
           toast(`${milestone} 格！`);
           milestone += 25;
         }
+        while (furthestRow >= nextCoinMilestone) {
+          nextCoinMilestone += 10;
+          runCoins += 1;
+          bump(coinPillEl);
+          sfx.milestone();
+          particles?.sparkle(player.root.position.x, player.root.position.y + 0.55, player.root.position.z, 6);
+        }
+
+        const themeIndex = themeIndexForRow(furthestRow);
+        if (themeIndex !== lastThemeIndex) {
+          lastThemeIndex = themeIndex;
+          toast(`进入 ${THEMES[themeIndex].name}`);
+          sfx.theme();
+        }
+
+        if (recordRow > 0 && !recordPassed && furthestRow >= recordRow) {
+          recordPassed = true;
+          recordCelebrated = true;
+          toast('打破最高纪录！');
+          sfx.record();
+          const scorePill = scoreEl.closest('.hud-pill') as HTMLElement | null;
+          if (scorePill) bump(scorePill);
+          particles?.confetti(
+            player.root.position.x,
+            player.root.position.y + 0.4,
+            player.root.position.z,
+            reducedMotion ? 12 : 34,
+          );
+        }
+        updateHud();
       } else {
         idleTime += dt;
       }
@@ -860,6 +1076,9 @@ function frame(): void {
         if (picked > 0) {
           runCoins += picked;
           sfx.coin();
+          bump(coinPillEl);
+          particles?.sparkle(player.root.position.x, player.root.position.y + 0.5, player.root.position.z, 8);
+          updateHud();
         }
       }
 
@@ -878,14 +1097,35 @@ function frame(): void {
         }
       }
 
+      for (const event of world.consumeTrainEvents()) {
+        const distance = Math.abs(event.row - player.row);
+        if (event.kind === 'warn') {
+          if (distance <= 7) {
+            sfx.bell();
+            showTrainWarning();
+          }
+        } else if (distance <= 6) {
+          sfx.trainRumble();
+          if (!reducedMotion) shake = Math.max(shake, 0.4);
+        }
+      }
+
+      trainSteamCooldown -= dt;
+      if (trainSteamCooldown <= 0 && particles) {
+        for (const row of world.rows.values()) {
+          if (row.type !== 'rail' || row.train?.state !== 'pass') continue;
+          if (Math.abs(row.index - player.row) > 5) continue;
+          particles.steam(row.train.mesh.position.x, 1.35, row.z);
+          trainSteamCooldown = 0.11;
+          break;
+        }
+      }
+
       eagleWarningEl.hidden = debugNoEagle || !(state === 'playing' && idleTime > EAGLE_WARN);
-      const trainWarnings = world.consumeTrainWarnings();
-      if (trainWarnings > 0) sfx.bell();
       updateHud();
     } else {
       deathTimer += dt;
       if (deathTimer > 1.25) {
-        lastRunCoins = runCoins;
         showGameOver();
       }
     }
@@ -897,13 +1137,14 @@ function frame(): void {
   }
 
   if (state === 'paused') {
+    particles?.update(dt);
     renderer.render(scene, camera);
     return;
   }
 
   if (state === 'over') {
-    // Keep the aftermath alive, but very slowly.
-    world.update(dt * 0.25);
+    if (world) world.update(dt * 0.2);
+    particles?.update(dt);
     updateGameCamera(dt);
     eagleWarningEl.hidden = true;
     renderer.render(scene, camera);
@@ -921,30 +1162,42 @@ function fit(): void {
   camera.updateProjectionMatrix();
 }
 
+function showBootError(error: unknown): void {
+  console.error('crossy-road failed to load', error);
+  setState('error');
+  bootErrorEl.hidden = false;
+  playBtn.textContent = '角色载入失败';
+  playBtn.disabled = true;
+  bootProgressEl.hidden = true;
+}
+
 async function boot(): Promise<void> {
+  if (bootStarted) return;
+  bootStarted = true;
+  setState('loading');
+  updateBootProgress(0, 10);
+  bootProgressEl.hidden = false;
   try {
-    const [loadedTemplates, coin, eagle] = await Promise.all([
-      loadCharacters(),
-      loadProp('coin'),
-      loadProp('eagle'),
-    ]);
-    templates = loadedTemplates;
-    coinTemplate = coin;
-    eagleTemplate = eagle;
-
+    const assets: GameAssets = await loadGameAssets((loaded, total) => updateBootProgress(loaded, total));
+    templates = assets.characters;
+    coinTemplate = assets.coin;
+    eagleTemplate = assets.eagle;
     thumbs = buildCharacterThumbnails(renderer, templates);
-    stage = createStage(coinTemplate);
 
+    stage = createStage(scene, coinTemplate);
     world = new World(coinTemplate);
     world.setVisible(false);
     scene.add(world.group);
 
-    player = new Player(scene, templates[save.character]);
+    player = new Player(scene, templates[save.character] ?? templates.chicken);
     player.root.visible = false;
     player.shadow.visible = false;
+    player.reducedMotion = reducedMotion;
 
+    particles = new Particles(scene);
     eagleGroup = new THREE.Group();
-    const eagleModel = instantiate(eagleTemplate);
+    const eagleModel = new THREE.Group();
+    eagleModel.add(eagleTemplate.clone(true));
     eagleModel.scale.setScalar(0.95);
     eagleGroup.add(eagleModel);
     eagleGroup.visible = false;
@@ -952,67 +1205,79 @@ async function boot(): Promise<void> {
 
     playBtn.disabled = false;
     playBtn.textContent = '开始过马路';
+    bootProgressEl.hidden = true;
     updateSoundButton();
     updateHud(true);
     enterMenu();
 
     const params = new URLSearchParams(location.search);
     if (params.get('hud') === '0') $('hud').style.display = 'none';
-    if (params.get('autostart') === '1') startRun();
 
-    (window as any).__crossy = {
-      get world() { return world; },
-      get player() { return player; },
-      get state() { return state; },
-      get save() { return save; },
-      get furthestRow() { return furthestRow; },
-      get idle() { return idleTime; },
-      start: startRun,
-      pause: pauseRun,
-      setIdle: (value: number) => { idleTime = value; },
-      noEagle: (value: boolean) => { debugNoEagle = value; },
-      teleport: (row: number, x = 0) => {
-        player.row = row;
-        player.col = Math.round(x);
-        player.x = x;
-        player.y = 0;
-        player.supportLog = null;
-        player.root.position.set(x, 0, -row);
-        snapCamera();
-      },
-      setCharacter: (id: string) => {
-        if (!CHARACTER_BY_ID.has(id)) throw new Error(`unknown character: ${id}`);
-        save.character = id;
-        if (!save.unlocked.includes(id)) save.unlocked.push(id);
-        persistSave();
-        updateMenuUI();
-      },
-      cover: (width = 1600, height = 900) => {
-        const previous = new THREE.Vector2();
-        renderer.getSize(previous);
-        const pixelRatio = renderer.getPixelRatio();
-        const aspect = camera.aspect;
-        renderer.setPixelRatio(1);
-        renderer.setSize(width, height, false);
-        camera.aspect = width / height;
-        camera.updateProjectionMatrix();
-        renderer.render(scene, camera);
-        const url = renderer.domElement.toDataURL('image/png');
-        renderer.setPixelRatio(pixelRatio);
-        renderer.setSize(previous.x, previous.y, false);
-        camera.aspect = aspect;
-        camera.updateProjectionMatrix();
-        return url;
-      },
-    };
+    if (params.get('autostart') === '1') {
+      startRun();
+    } else if (!tutorialSeen()) {
+      showTutorial(isNewPlayer);
+    }
   } catch (error) {
-    console.error('crossy-road failed to load', error);
-    playBtn.textContent = '角色载入失败';
-    playBtn.disabled = true;
+    showBootError(error);
   }
 }
 
+function cover(width = 1600, height = 900): string {
+  const previous = new THREE.Vector2();
+  renderer.getSize(previous);
+  const pixelRatio = renderer.getPixelRatio();
+  const aspect = camera.aspect;
+  renderer.setPixelRatio(1);
+  renderer.setSize(width, height, false);
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+  renderer.render(scene, camera);
+  const url = renderer.domElement.toDataURL('image/png');
+  renderer.setPixelRatio(pixelRatio);
+  renderer.setSize(previous.x, previous.y, false);
+  camera.aspect = aspect;
+  camera.updateProjectionMatrix();
+  return url;
+}
+
+canvas.tabIndex = 0;
 window.addEventListener('resize', fit);
 fit();
 boot();
 requestAnimationFrame(frame);
+
+/* ------------------------------------------------------------------ debug handle */
+
+(window as any).__crossy = {
+  get world() { return world; },
+  get player() { return player; },
+  get particles() { return particles; },
+  get state() { return state; },
+  get save() { return save; },
+  get furthestRow() { return furthestRow; },
+  get idle() { return idleTime; },
+  get renderer() { return renderer; },
+  start: startRun,
+  pause: pauseRun,
+  setIdle: (value: number) => { idleTime = value; },
+  noEagle: (value: boolean) => { debugNoEagle = value; },
+  teleport: (row: number, x = 0) => {
+    if (!player) return;
+    player.row = row;
+    player.col = Math.round(x);
+    player.x = x;
+    player.y = 0;
+    player.supportLog = null;
+    player.root.position.set(x, 0, -row);
+    snapCamera();
+  },
+  setCharacter: (id: string) => {
+    if (!CHARACTER_BY_ID.has(id)) throw new Error(`unknown character: ${id}`);
+    save.character = id;
+    if (!save.unlocked.includes(id)) save.unlocked.push(id);
+    persistSave(save);
+    updateMenuUI();
+  },
+  cover,
+};
