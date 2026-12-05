@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#74c9f0">
 <title>天天过马路 3D · CROSSY ROAD</title>
 <meta name="description" content="天天过马路 3D：低多边形无尽跳跃。躲汽车、过河流、避火车，别让老鹰抓到你。收集金币解锁 8 名方块角色。">
-<link rel="stylesheet" href="styles.css?v=2">
+<link rel="stylesheet" href="styles.css?v=3">
 </head>
 <body class="state-loading">
 <canvas id="stage" aria-label="天天过马路 3D 游戏画面"></canvas>
@@ -55,6 +55,7 @@
       <div><span>角色收集</span><strong id="menu-roster">1 / 8</strong></div>
     </div>
     <p class="menu-keys"><kbd>WASD</kbd> / <kbd>方向键</kbd> 跳跃 · <kbd>P</kbd> 暂停 · <kbd>M</kbd> 静音</p>
+    <p class="menu-keys menu-keys-touch">按住画面蓄力，拖动选择方向，松手起跳。</p>
   </div>
   <div class="character-plate">
     <strong id="menu-char-name">小鸡</strong>
@@ -112,6 +113,11 @@
   </div>
 </section>
 
+<div class="charge-hud" id="charge-hud" hidden>
+  <div class="charge-orb" id="charge-orb" aria-hidden="true"><span class="charge-arrow" id="charge-arrow">↑</span></div>
+  <div class="charge-copy"><b>蓄力</b><span id="charge-label">松手向前跳</span></div>
+</div>
+
 <div class="touch-pad" id="touch-pad" aria-label="触摸操作">
   <button type="button" data-dir="up" aria-label="向前跳">▲</button>
   <button type="button" data-dir="left" aria-label="向左跳">◀</button>
@@ -121,6 +127,6 @@
 
 <div class="toast" id="toast" hidden></div>
 
-<script type="module" src="game.js?v=2"></script>
+<script type="module" src="game.js?v=3"></script>
 </body>
 </html>

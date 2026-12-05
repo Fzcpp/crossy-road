@@ -43,6 +43,10 @@ export class Player {
   private landPulse = 0;
   private bumpPulse = 0;
   private idlePhase = Math.random() * TAU;
+  private chargeRing: THREE.Mesh;
+  private chargeMaterial: THREE.MeshBasicMaterial;
+  private charging = false;
+  private charge = 0;
 
   constructor(scene: THREE.Scene, template: THREE.Object3D) {
     this.root.add(this.modelPivot);
@@ -51,6 +55,18 @@ export class Player {
     scene.add(this.root);
     this.shadow = makeShadow(0.78, 0.58, 0.4);
     scene.add(this.shadow);
+    this.chargeMaterial = new THREE.MeshBasicMaterial({
+      color: 0x7ddc4c,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.chargeRing = new THREE.Mesh(new THREE.RingGeometry(0.38, 0.52, 28), this.chargeMaterial);
+    this.chargeRing.rotation.x = -Math.PI / 2;
+    this.chargeRing.visible = false;
+    this.chargeRing.renderOrder = 2;
+    scene.add(this.chargeRing);
     this.reset();
   }
 
@@ -77,6 +93,9 @@ export class Player {
     this.logOffset = 0;
     this.landPulse = 0;
     this.bumpPulse = 0;
+    this.charging = false;
+    this.charge = 0;
+    this.chargeRing.visible = false;
     this.root.position.set(0, 0, 0);
     this.root.scale.set(1, 1, 1);
     this.root.rotation.set(0, 0, 0);
@@ -94,6 +113,32 @@ export class Player {
 
   get progressRow(): number {
     return this.row;
+  }
+
+  beginCharge(): void {
+    if (this.dead) return;
+    this.charging = true;
+    this.charge = 0;
+    this.bumpPulse = 0;
+  }
+
+  setCharge(amount: number): void {
+    this.charge = Math.max(0, Math.min(1, amount));
+  }
+
+  setChargeDirection(dx: number, dz: number): void {
+    if (dz > 0) this.targetFacing = 0;
+    else if (dz < 0) this.targetFacing = Math.PI;
+    else if (dx > 0) this.targetFacing = -Math.PI / 2;
+    else if (dx < 0) this.targetFacing = Math.PI / 2;
+  }
+
+  endCharge(): void {
+    if (!this.charging) return;
+    this.charging = false;
+    this.charge = 0;
+    this.chargeRing.visible = false;
+    this.landPulse = Math.max(this.landPulse, 0.09);
   }
 
   tryMove(dx: number, dz: number, world: World): MoveResult {
@@ -232,6 +277,7 @@ export class Player {
     this.hop = null;
     this.queued = null;
     this.supportLog = null;
+    this.endCharge();
   }
 
   private updateDeath(dt: number): void {
@@ -269,10 +315,26 @@ export class Player {
     if (!this.hop) {
       this.idlePhase += dt * 2.4;
       const idle = Math.sin(this.idlePhase) * 0.008;
-      this.modelPivot.position.y = idle;
-      this.modelPivot.scale.set(1 + land * 0.10 + bump * 0.06, 1 - land * 0.12 - bump * 0.05, 1 + land * 0.10);
+      const charged = this.charging ? this.charge : 0;
+      this.modelPivot.position.y = idle - charged * 0.018;
+      this.modelPivot.scale.set(
+        1 + land * 0.10 + bump * 0.06 + charged * 0.10,
+        1 - land * 0.12 - bump * 0.05 - charged * 0.20,
+        1 + land * 0.10 + charged * 0.10,
+      );
     } else {
       this.modelPivot.position.y = 0;
+    }
+
+    const ringVisible = this.charging && !this.dead && !this.hop;
+    this.chargeRing.visible = ringVisible;
+    if (ringVisible) {
+      const pulse = this.charge >= 0.999 ? Math.sin(performance.now() * 0.018) * 0.035 : 0;
+      const scale = 0.88 + this.charge * 0.62 + pulse;
+      this.chargeRing.position.set(this.root.position.x, this.y + 0.018, this.root.position.z);
+      this.chargeRing.scale.set(scale, scale, 1);
+      this.chargeMaterial.opacity = 0.28 + this.charge * 0.5;
+      this.chargeMaterial.color.setHSL(0.29 - this.charge * 0.16, 0.88, 0.52 + this.charge * 0.06);
     }
   }
 }

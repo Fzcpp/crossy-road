@@ -56,6 +56,10 @@ const finalCoinsEl = $('final-coins');
 const finalBestEl = $('final-best');
 const newRecordEl = $('new-record');
 const eagleWarningEl = $('eagle-warning');
+const chargeHudEl = $('charge-hud');
+const chargeOrbEl = $('charge-orb');
+const chargeArrowEl = $('charge-arrow');
+const chargeLabelEl = $('charge-label');
 const toastEl = $('toast');
 
 /* ------------------------------------------------------------------ save */
@@ -389,6 +393,7 @@ function setVisibleGameplay(visible: boolean): void {
 }
 
 function enterMenu(): void {
+  cancelCharge();
   setVisibleGameplay(false);
   setState('menu');
   updateMenuUI();
@@ -401,6 +406,7 @@ function snapCamera(): void {
 
 function startRun(): void {
   if (!world || !player || state === 'loading' || !shopEl.hidden) return;
+  cancelCharge();
   sfx.ensure();
   sfx.start();
   player.setCharacter(templates[save.character]);
@@ -433,6 +439,7 @@ function bankRunCoins(): void {
 
 function transitionDeath(cause: 'car' | 'train' | 'water' | 'eagle'): void {
   if (state !== 'playing') return;
+  cancelCharge();
   if (!player.dead) player.die(cause);
   setState('dying');
   deathTimer = 0;
@@ -481,6 +488,7 @@ function restartFromOver(): void {
 
 function pauseRun(): void {
   if (state !== 'playing') return;
+  cancelCharge();
   setState('paused');
   eagleWarningEl.hidden = true;
   updateHud(true);
@@ -492,6 +500,7 @@ function resumeRun(): void {
 }
 
 function exitToHub(): void {
+  cancelCharge();
   if (runCoins > 0 && (state === 'paused' || state === 'playing')) {
     save.coins += runCoins;
     persistSave();
@@ -507,11 +516,93 @@ function exitToHub(): void {
 
 /* ------------------------------------------------------------------ input */
 
+interface ChargeState {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  startedAt: number;
+  amount: number;
+  dx: number;
+  dz: number;
+}
+
+let charge: ChargeState | null = null;
+
 function hop(dx: number, dz: number): void {
   if (state !== 'playing' || !player) return;
   const result = player.tryMove(dx, dz, world);
   if (result === 'moved') sfx.hop();
   else if (result === 'blocked') sfx.bump();
+}
+
+function directionForDrag(dx: number, dy: number): { dx: number; dz: number } {
+  const threshold = 16;
+  if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > threshold) {
+    return { dx: dx < 0 ? -1 : 1, dz: 0 };
+  }
+  if (dy > threshold) return { dx: 0, dz: -1 };
+  return { dx: 0, dz: 1 };
+}
+
+function updateChargeDirection(dir: { dx: number; dz: number }): void {
+  let arrow = '↑';
+  let label = '松手向前跳';
+  if (dir.dz < 0) {
+    arrow = '↓';
+    label = '松手向后跳';
+  } else if (dir.dx > 0) {
+    arrow = '→';
+    label = '松手向右跳';
+  } else if (dir.dx < 0) {
+    arrow = '←';
+    label = '松手向左跳';
+  }
+  chargeArrowEl.textContent = arrow;
+  chargeLabelEl.textContent = label;
+  if (player) player.setChargeDirection(dir.dx, dir.dz);
+}
+
+function beginCharge(event: PointerEvent): void {
+  if (state !== 'playing' || charge || !player) return;
+  charge = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    startedAt: performance.now(),
+    amount: 0,
+    dx: 0,
+    dz: 1,
+  };
+  player.beginCharge();
+  updateChargeDirection({ dx: 0, dz: 1 });
+  chargeOrbEl.style.setProperty('--charge', '0%');
+  chargeHudEl.classList.remove('is-full');
+  chargeHudEl.hidden = false;
+  try {
+    canvas.setPointerCapture(event.pointerId);
+  } catch {}
+}
+
+function updateCharge(): void {
+  if (!charge) return;
+  charge.amount = Math.min(1, (performance.now() - charge.startedAt) / 520);
+  player.setCharge(charge.amount);
+  chargeOrbEl.style.setProperty('--charge', `${Math.round(charge.amount * 100)}%`);
+  chargeHudEl.classList.toggle('is-full', charge.amount >= 0.999);
+}
+
+function finishCharge(commit: boolean): void {
+  if (!charge) return;
+  const dir = { dx: charge.dx, dz: charge.dz };
+  charge = null;
+  if (player) player.endCharge();
+  chargeHudEl.hidden = true;
+  chargeHudEl.classList.remove('is-full');
+  if (commit && state === 'playing') hop(dir.dx, dir.dz);
+}
+
+function cancelCharge(): void {
+  finishCharge(false);
 }
 
 window.addEventListener('keydown', (event) => {
@@ -584,31 +675,41 @@ window.addEventListener('keydown', (event) => {
   else if (code === 'ArrowRight' || code === 'KeyD') hop(1, 0);
 });
 
-let swipeStart: { x: number; y: number } | null = null;
 canvas.addEventListener('pointerdown', (event) => {
-  swipeStart = { x: event.clientX, y: event.clientY };
-  canvas.setPointerCapture?.(event.pointerId);
+  if (state !== 'playing') return;
+  event.preventDefault();
+  beginCharge(event);
 });
+
+canvas.addEventListener('pointermove', (event) => {
+  if (!charge || event.pointerId !== charge.pointerId) return;
+  const dir = directionForDrag(event.clientX - charge.startX, event.clientY - charge.startY);
+  charge.dx = dir.dx;
+  charge.dz = dir.dz;
+  updateChargeDirection(dir);
+});
+
 canvas.addEventListener('pointerup', (event) => {
-  if (!swipeStart || state !== 'playing') {
-    swipeStart = null;
-    return;
-  }
-  const dx = event.clientX - swipeStart.x;
-  const dy = event.clientY - swipeStart.y;
-  swipeStart = null;
-  if (Math.abs(dx) < 22 && Math.abs(dy) < 22) return;
-  if (Math.abs(dx) > Math.abs(dy)) hop(dx < 0 ? -1 : 1, 0);
-  else hop(0, dy < 0 ? 1 : -1);
+  if (!charge || event.pointerId !== charge.pointerId) return;
+  const dir = directionForDrag(event.clientX - charge.startX, event.clientY - charge.startY);
+  charge.dx = dir.dx;
+  charge.dz = dir.dz;
+  updateChargeDirection(dir);
+  finishCharge(true);
 });
-canvas.addEventListener('pointercancel', () => {
-  swipeStart = null;
+
+canvas.addEventListener('pointercancel', (event) => {
+  if (!charge || event.pointerId !== charge.pointerId) return;
+  cancelCharge();
 });
+
+window.addEventListener('blur', cancelCharge);
 
 $('touch-pad').addEventListener('pointerdown', (event) => {
   const target = (event.target as HTMLElement).closest('[data-dir]') as HTMLElement | null;
   if (!target) return;
   event.preventDefault();
+  cancelCharge();
   const dir = target.dataset.dir;
   if (dir === 'up') hop(0, 1);
   else if (dir === 'down') hop(0, -1);
@@ -735,7 +836,10 @@ function frame(): void {
   }
 
   if (state === 'playing' || state === 'dying') {
-    if (state === 'playing') world.ensureRows(player.row);
+    if (state === 'playing') {
+      world.ensureRows(player.row);
+      updateCharge();
+    }
     world.update(dt);
     player.update(dt, world);
 

@@ -24,7 +24,7 @@ npm run stage       # 复制 game.html/styles.css/dist/game.js + GLB 到 site/
 
 - `game.html` 是入口；`styles.css` 是全部 UI；`src/main.ts` 是状态机和循环。
 - 修改 `src/` 后重新 `npm run build && npm run stage`。
-- 修改 `styles.css` 或 `game.html` 时 bump 页面里对应的 `?v=`；当前是 `styles.css?v=2`、`game.js?v=2`。
+- 修改 `styles.css` 或 `game.html` 时 bump 页面里对应的 `?v=`；当前是 `styles.css?v=3`、`game.js?v=3`。
 - `site/`、`dist/`、`node_modules/` 不提交；`assets/models/generated/*.glb` 提交。
 - Node 20+；没有 lint、typecheck 或测试脚本，依赖 esbuild（不做类型检查），改完必须浏览器验证。
 
@@ -41,6 +41,7 @@ npm run stage       # 复制 game.html/styles.css/dist/game.js + GLB 到 site/
 - `World.getSupport(row, x)` 决定河流上的落脚点；返回 `{ height, log }` 或 `null`。落在木头上时玩家记录 `logOffset`，每帧跟随木头 x；木头绕回或玩家被带出边界都会死亡。
 - 车辆撞击只在玩家落地后检查；火车有 `idle → warn → pass` 三态，`warn` 持续约 2.1 秒，红灯和铃声提示。
 - 跳跃是 1 格、145ms、0.52 高的弧线；输入只保留一个缓冲。后退不能低于第 0 行；树和石头会占用格子。
+- 主画面按住蓄力：`pointerdown` 开始，拖动决定左/右/后，松手按最后方向起跳；没有明显方向（点按、向上拖）一律向前。蓄力只做视觉反馈，不改变跳跃距离。`pointercancel`、暂停、死亡都会取消蓄力。
 - 分数是 `furthestRow`，只在到达新最远行时增加并重置老鹰计时。老鹰 9 秒警告、12.5 秒抓走。
 - 金币每局结束才入账；存档键 `crossy-road-save-v1`，包括 `coins`、`best`、`character`、`unlocked`。
 - 角色数据在 `src/config.ts` 的 `CHARACTERS`；新增角色要同时添加 `char_<id>.forma`、导出 GLB，并更新 `CHARACTERS`。
@@ -52,7 +53,7 @@ npm run stage       # 复制 game.html/styles.css/dist/game.js + GLB 到 site/
 
 1. `npm run build && npm run stage` 成功；`site/game.html` 和 10 个 GLB 存在，控制台无报错。
 2. 菜单：开始、角色收藏、返回游戏厅；角色预览随选择更新。
-3. 游戏：前进/后退/左右跳、输入缓冲、撞车、落水、火车撞击、老鹰、暂停、重开、结算。
+3. 游戏：按住蓄力（点按向前、拖动左/右/后）、前后左右跳、输入缓冲、撞车、落水、火车撞击、老鹰、暂停、重开、结算。
 4. 金币在结算后进入钱包；商店可购买/切换；刷新后存档保持。
 5. iframe 内嵌时，暂停菜单的「返回游戏厅」能发消息回总站。
 6. 窄屏（≤700px）菜单、HUD、商店不溢出，触摸方向键可用。
