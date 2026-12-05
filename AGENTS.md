@@ -27,6 +27,7 @@ npm run verify      # typecheck + test + build + stage
 ```
 
 - `game.html` 是入口；`styles.css` 是全部 UI；`src/main.ts` 是状态机和循环。
+- `sound-test.html` + `sound-test.css` + `src/sound-test.ts` 是独立声音试听页；它复用 `src/audio.ts` 的 `Sfx`，不进入总站游戏列表，不能另写一套音频。
 - `npm run stage` 自动给 `game.js`、`styles.css` 和每个 GLB 加内容哈希：HTML 的 `?v=` 会被重写，模型通过 `assets/models/generated/manifest.json` 读取哈希。**不要手改版本号或手写 manifest**；每次发布前跑 `npm run verify`。
 - `site/`、`dist/`、`node_modules/` 不提交；`assets/models/generated/*.glb` 提交。
 - esbuild 不做类型检查，类型错误由 `npm run typecheck` 拦截。

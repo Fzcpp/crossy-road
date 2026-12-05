@@ -8,7 +8,9 @@
     "models": "node tools/build_models.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "build": "esbuild src/main.ts --bundle --format=esm --outfile=dist/game.js",
+    "build:game": "esbuild src/main.ts --bundle --format=esm --outfile=dist/game.js",
+    "build:sound": "esbuild src/sound-test.ts --bundle --format=esm --outfile=dist/sound-test.js",
+    "build": "npm run build:game && npm run build:sound",
     "stage": "node tools/stage-site.mjs",
     "verify": "npm run typecheck && npm run test && npm run build && npm run stage"
   },

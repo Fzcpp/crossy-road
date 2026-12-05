@@ -54,6 +54,17 @@ python -m http.server 8765 --directory site
 
 也可以直接在 `lowpoly-game` 总站构建后从 `site/games/crossy-road/game.html` 进入。
 
+## 声音测试页
+
+构建后打开 `site/sound-test.html`（线上为 `/lowpoly-game/games/crossy-road/sound-test.html`），可以直接试听游戏内全部 WebAudio 合成音：
+
+- 8 名角色的跳跃声，可调整蓄力程度试听不同音调
+- 蓄力、金币、里程碑、地貌切换、火车预警/轰鸣、纪录
+- 落水、撞击、老鹰、菜单、购买等全部反馈音
+- 主音量、静音和环境风声开关
+
+测试页复用游戏本体的 `Sfx` 类，不是另一套音频；它不会出现在总站游戏列表里。
+
 ## 构建与验证
 
 ```powershell

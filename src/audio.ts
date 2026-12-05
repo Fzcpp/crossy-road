@@ -6,6 +6,7 @@ export class Sfx {
   private ambientSource: AudioBufferSourceNode | null = null;
   private ambientGain: GainNode | null = null;
   private ambientWanted = false;
+  private masterVolume = 1;
   enabled = true;
 
   constructor() {
@@ -23,6 +24,27 @@ export class Sfx {
       this.ctx = new Ctor();
     }
     if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+  }
+
+  setVolume(value: number): number {
+    this.masterVolume = Math.max(0, Math.min(1, value));
+    if (this.ambientGain && this.ctx) {
+      this.ambientGain.gain.cancelScheduledValues(this.ctx.currentTime);
+      this.ambientGain.gain.setTargetAtTime(
+        Math.max(0.0001, 0.006 * this.masterVolume),
+        this.ctx.currentTime,
+        0.05,
+      );
+    }
+    return this.masterVolume;
+  }
+
+  get volume(): number {
+    return this.masterVolume;
+  }
+
+  get audioState(): string {
+    return this.ctx?.state ?? 'not-started';
   }
 
   toggle(): boolean {
@@ -63,7 +85,7 @@ export class Sfx {
     filter.frequency.setValueAtTime(360, ctx.currentTime);
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-    gain.gain.linearRampToValueAtTime(0.006, ctx.currentTime + 1.2);
+    gain.gain.linearRampToValueAtTime(Math.max(0.0001, 0.006 * this.masterVolume), ctx.currentTime + 1.2);
     source.connect(filter).connect(gain).connect(ctx.destination);
     source.start();
     this.ambientSource = source;
@@ -101,8 +123,9 @@ export class Sfx {
     osc.type = type;
     osc.frequency.setValueAtTime(freq, t);
     if (endFreq !== undefined) osc.frequency.exponentialRampToValueAtTime(Math.max(1, endFreq), t + duration);
+    const level = Math.max(0.0001, volume * this.masterVolume);
     gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.linearRampToValueAtTime(volume, t + 0.012);
+    gain.gain.linearRampToValueAtTime(level, t + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
     osc.connect(gain).connect(ctx.destination);
     osc.start(t);
@@ -125,7 +148,7 @@ export class Sfx {
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(cutoff, t);
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(volume, t);
+    gain.gain.setValueAtTime(Math.max(0.0001, volume * this.masterVolume), t);
     gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
     src.connect(filter).connect(gain).connect(ctx.destination);
     src.start(t);
