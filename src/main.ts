@@ -548,6 +548,7 @@ function snapCamera(): void {
 function startRun(): void {
   if (!world || !player || state === 'loading' || state === 'error' || activeModal === 'shop' || activeModal === 'records') return;
   if (activeModal === 'tutorial') closeTutorial();
+  if (state === 'paused') bankRunCoins();
   clearToasts();
   cancelCharge();
   sfx.ensure();
@@ -920,6 +921,14 @@ bootExitBtn.addEventListener('click', exitToHub);
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && state === 'playing') pauseRun();
+});
+
+window.addEventListener('pagehide', () => {
+  if (state === 'playing' || state === 'paused') {
+    cancelCharge();
+    sfx.stopAmbient();
+    bankRunCoins();
+  }
 });
 
 /* ------------------------------------------------------------------ camera + eagle */
