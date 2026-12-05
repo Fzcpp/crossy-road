@@ -51,9 +51,9 @@ export function getGlowTexture(): THREE.Texture {
 export function getWaterTexture(): THREE.Texture {
   if (!waterTexture) {
     waterTexture = canvasTexture((ctx, w, h) => {
-      ctx.fillStyle = '#3aa4d8';
+      ctx.fillStyle = '#3ecdea';
       ctx.fillRect(0, 0, w, h);
-      const shades = ['rgba(255,255,255,.13)', 'rgba(255,255,255,.07)', 'rgba(8,60,120,.10)'];
+      const shades = ['rgba(255,255,255,.20)', 'rgba(255,255,255,.10)', 'rgba(8,94,150,.10)'];
       for (let row = 0; row < 8; row++) {
         ctx.fillStyle = shades[row % shades.length];
         const y = row * 16 + 4;
@@ -155,7 +155,7 @@ export function vehicleGeometry(kind: VehicleKind, color: number): THREE.BufferG
 
   if (kind === 'car') {
     parts.push(box(1.50, 0.38, 0.62, 0, 0.31, 0, color));
-    parts.push(box(0.80, 0.30, 0.54, -0.08, 0.63, 0, shade));
+    parts.push(box(0.80, 0.30, 0.54, -0.08, 0.63, 0, 0xf2efe3));
     parts.push(box(0.03, 0.20, 0.42, 0.33, 0.64, 0, glass));
     parts.push(box(0.03, 0.18, 0.40, -0.49, 0.63, 0, glass));
     parts.push(box(0.06, 0.13, 0.58, 0.76, 0.32, 0, dark));
@@ -170,8 +170,9 @@ export function vehicleGeometry(kind: VehicleKind, color: number): THREE.BufferG
       }
     }
   } else if (kind === 'truck') {
-    parts.push(box(1.85, 0.62, 0.66, -0.35, 0.49, 0, color));
-    parts.push(box(0.82, 0.52, 0.64, 0.92, 0.43, 0, new THREE.Color(color).multiplyScalar(1.12).getHex()));
+    parts.push(box(1.85, 0.62, 0.66, -0.35, 0.49, 0, 0xf1eee4));
+    parts.push(box(1.88, 0.08, 0.68, -0.35, 0.38, 0, color));
+    parts.push(box(0.82, 0.52, 0.64, 0.92, 0.43, 0, color));
     parts.push(box(0.04, 0.24, 0.48, 1.32, 0.50, 0, glass));
     parts.push(box(0.04, 0.12, 0.58, 1.35, 0.30, 0, dark));
     parts.push(box(0.04, 0.10, 0.14, 1.36, 0.34, -0.21, light));
@@ -184,7 +185,7 @@ export function vehicleGeometry(kind: VehicleKind, color: number): THREE.BufferG
     }
   } else {
     parts.push(box(2.55, 0.62, 0.68, 0, 0.44, 0, color));
-    parts.push(box(2.50, 0.14, 0.62, 0, 0.80, 0, shade));
+    parts.push(box(2.50, 0.14, 0.62, 0, 0.80, 0, 0xf4f1e6));
     for (let i = 0; i < 4; i++) {
       parts.push(box(0.36, 0.24, 0.04, -0.84 + i * 0.56, 0.53, 0.35, glass));
       parts.push(box(0.36, 0.24, 0.04, -0.84 + i * 0.56, 0.53, -0.35, glass));
@@ -219,6 +220,9 @@ export function logGeometry(length: number): THREE.BufferGeometry {
     box(0.03, 0.22, 0.24, -key / 2 - 0.015, 0, 0, 0xc1915a),
     box(0.03, 0.22, 0.24, key / 2 + 0.015, 0, 0, 0xc1915a),
     box(0.10, 0.10, 0.22, key * 0.22, 0.20, 0.14, 0x744a2a),
+    box(key * 0.24, 0.025, 0.26, -key * 0.19, 0.19, 0.015, 0x5da34b),
+    box(key * 0.15, 0.028, 0.19, key * 0.20, 0.19, -0.06, 0x73b957),
+    box(key * 0.18, 0.03, 0.10, key * 0.02, 0.19, 0.15, 0x6aa84c),
   ];
   const merged = mergeParts(parts);
   logCache.set(key, merged);

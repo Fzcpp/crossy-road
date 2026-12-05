@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { COLS, LILY_TOP, LOG_TOP, TERRAIN_WIDTH, TRAFFIC_WIDTH } from './config';
 import {
   box,
+  getBlobTexture,
   getWaterTexture,
   makeLabelTexture,
   makeLogMesh,
@@ -56,11 +57,6 @@ interface Train {
   timer: number;
 }
 
-interface Gate {
-  pivot: THREE.Group;
-  side: number;
-}
-
 export interface TrainEvent {
   kind: 'warn' | 'pass';
   row: number;
@@ -79,7 +75,7 @@ export interface Row {
   coins: CoinItem[];
   train?: Train;
   lamps?: THREE.MeshBasicMaterial[];
-  gates?: Gate[];
+  trainGlow?: THREE.MeshBasicMaterial;
   staticMeshes: THREE.Mesh[];
   extraMaterials: THREE.Material[];
   extraTextures: THREE.Texture[];
@@ -87,10 +83,10 @@ export interface Row {
 
 const TREE_SCALE_MIN = 0.85;
 const TREE_SCALE_MAX = 1.2;
-const COIN_Y = 0.55;
+const COIN_Y = 0.035;
 const TRAIN_LENGTH = 10.8;
 const TRAIN_HIT_HALF = 5.55;
-const RAIL_LAMP_X = 6.4;
+const RAIL_LAMP_X = 4.8;
 
 const STATIC_MATERIAL = new THREE.MeshStandardMaterial({
   vertexColors: true,
@@ -104,8 +100,16 @@ const GLOW_MATERIAL = new THREE.MeshBasicMaterial({
   toneMapped: false,
 });
 
+const SOFT_SHADOW_MATERIAL = new THREE.MeshBasicMaterial({
+  map: getBlobTexture(),
+  transparent: true,
+  depthWrite: false,
+  color: 0x000000,
+  opacity: 0.18,
+});
+
 const DIRT_COLOR_FALLBACK = 0x7a5a35;
-const VEHICLE_COLORS = [0xe85d4a, 0xf2c744, 0x4a8fe8, 0x54c9a8, 0xf08a3c, 0xf2f0e8, 0xd85da8];
+const VEHICLE_COLORS = [0xe85d4a, 0xf2c744, 0x4a8fe8, 0x54c9a8, 0xf08a3c, 0xf2f0e8, 0xd85da8, 0x6fbf55, 0x8a5bd6];
 const TRAIN_COLORS = [0x3d6fa8, 0xb84a45, 0xd9a62e];
 
 export class World {
@@ -196,8 +200,8 @@ export class World {
       }
 
       for (const coin of row.coins) {
-        coin.mesh.rotation.y += dt * 2.4;
-        coin.mesh.position.y = coin.baseY + Math.sin(this.time * 2.6 + coin.phase) * 0.055;
+        coin.mesh.rotation.y += dt * 0.9;
+        coin.mesh.position.y = coin.baseY + Math.sin(this.time * 2.2 + coin.phase) * 0.014;
       }
 
       if (row.train) this.updateTrain(row, dt);
@@ -210,12 +214,7 @@ export class World {
     if (row.lamps) {
       for (const lamp of row.lamps) lamp.color.setHex(active ? 0xff3b2f : 0x421713);
     }
-    if (row.gates) {
-      for (const gate of row.gates) {
-        const target = active ? 0 : -gate.side * Math.PI / 2;
-        gate.pivot.rotation.z += (target - gate.pivot.rotation.z) * (1 - Math.exp(-dt * 9));
-      }
-    }
+    if (row.trainGlow) row.trainGlow.opacity = active ? 0.16 : 0;
 
     if (train.state === 'idle') {
       train.timer -= dt;
@@ -386,6 +385,13 @@ export class World {
 
     const parts: THREE.BufferGeometry[] = [];
     const glowParts: THREE.BufferGeometry[] = [];
+    const shadowParts: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 3; i++) {
+      const patchX = (Math.random() - 0.5) * (TERRAIN_WIDTH - 2);
+      const patchZ = (Math.random() - 0.5) * 0.55;
+      const patchColor = new THREE.Color(baseColor).multiplyScalar(Math.random() < 0.5 ? 1.08 : 0.90).getHex();
+      parts.push(box(0.45 + Math.random() * 0.75, 0.018, 0.32 + Math.random() * 0.45, patchX, 0.008, patchZ, patchColor));
+    }
     const treeEnd = theme.treeChance;
     const rockEnd = treeEnd + theme.rockChance;
     const bushEnd = rockEnd + theme.bushChance;
@@ -399,9 +405,11 @@ export class World {
       if (roll < treeEnd) {
         const scale = TREE_SCALE_MIN + Math.random() * (TREE_SCALE_MAX - TREE_SCALE_MIN);
         this.addTree(parts, x, z, scale, theme.treeVariant, theme);
+        this.addSoftShadow(shadowParts, x, z, 0.78 * scale);
         if (playable) row.blocked.add(col);
       } else if (roll < rockEnd) {
         this.addRock(parts, x, z, theme);
+        this.addSoftShadow(shadowParts, x, z, 0.46);
         if (playable) row.blocked.add(col);
       } else if (roll < bushEnd) {
         this.addBush(parts, x, z, theme);
@@ -429,6 +437,12 @@ export class World {
       const glow = new THREE.Mesh(mergeParts(glowParts), GLOW_MATERIAL);
       row.group.add(glow);
       row.staticMeshes.push(glow);
+    }
+    if (shadowParts.length) {
+      const shadows = new THREE.Mesh(mergeParts(shadowParts), SOFT_SHADOW_MATERIAL);
+      shadows.renderOrder = 1;
+      row.group.add(shadows);
+      row.staticMeshes.push(shadows);
     }
 
     if (row.index >= 4 && Math.random() < 0.22) {
@@ -499,6 +513,18 @@ export class World {
     row.staticMeshes.push(water);
 
     const parts: THREE.BufferGeometry[] = [];
+    // Darker river lip and irregular white foam patches, as in the original.
+    for (const side of [-1, 1]) {
+      parts.push(box(TERRAIN_WIDTH, 0.035, 0.07, 0, 0.018, side * 0.49, 0x2588a8));
+      for (let i = 0; i < 3; i++) {
+        const x = (Math.random() - 0.5) * (TERRAIN_WIDTH - 1.2);
+        parts.push(box(0.24 + Math.random() * 0.48, 0.012, 0.10 + Math.random() * 0.12, x, 0.025, side * (0.35 + Math.random() * 0.08), 0xe8fbff));
+      }
+    }
+    for (let i = 0; i < 2; i++) {
+      const x = (Math.random() - 0.5) * (TERRAIN_WIDTH - 3);
+      parts.push(box(0.35 + Math.random() * 0.55, 0.012, 0.12 + Math.random() * 0.16, x, 0.025, (Math.random() - 0.5) * 0.6, 0xe8fbff));
+    }
     for (let i = 0; i < 2; i++) {
       if (Math.random() < 0.36) continue;
       const x = (Math.random() - 0.5) * (COLS - 3);
@@ -554,43 +580,49 @@ export class World {
     for (const z of [-0.24, 0.24]) {
       parts.push(box(TERRAIN_WIDTH, 0.075, 0.075, 0, 0.10, z, 0x9aa3ad));
     }
+
+    // Striped signal poles and black crossbucks, like the original level art.
+    for (const side of [-1, 1]) {
+      const x = side * RAIL_LAMP_X;
+      for (let i = 0; i < 5; i++) {
+        parts.push(box(0.12, 0.24, 0.12, x, 0.12 + i * 0.24, 0.47, i % 2 === 0 ? 0xe64f3c : 0xf5f2e8));
+      }
+      for (const angle of [Math.PI / 4, -Math.PI / 4]) {
+        const bar = new THREE.BoxGeometry(0.64, 0.075, 0.075);
+        bar.rotateZ(angle);
+        bar.translate(x, 1.28, 0.47);
+        parts.push(this.paintGeometry(bar, 0x20242a));
+      }
+    }
     const track = new THREE.Mesh(mergeParts(parts), STATIC_MATERIAL);
     row.group.add(track);
     row.staticMeshes.push(track);
 
     const lamps: THREE.MeshBasicMaterial[] = [];
-    const gates: Gate[] = [];
     for (const side of [-1, 1]) {
-      const post = new THREE.Mesh(
-        this.paintGeometry(new THREE.BoxGeometry(0.12, 0.84, 0.12), 0x2f333b),
-        STATIC_MATERIAL,
-      );
-      post.position.set(side * RAIL_LAMP_X, 0.42, 0.47);
-      row.group.add(post);
-      row.staticMeshes.push(post);
-
       const lampMaterial = new THREE.MeshBasicMaterial({ color: 0x421713 });
       const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.20, 0.10), lampMaterial);
-      lamp.position.set(side * RAIL_LAMP_X, 0.98, 0.47);
+      lamp.position.set(side * RAIL_LAMP_X, 1.02, 0.47);
       row.group.add(lamp);
       lamps.push(lampMaterial);
-
-      const pivot = new THREE.Group();
-      pivot.position.set(side * RAIL_LAMP_X, 0.72, 0.47);
-      pivot.rotation.z = -side * Math.PI / 2;
-      const armParts: THREE.BufferGeometry[] = [];
-      const armDir = side === -1 ? 1 : -1;
-      for (let i = 0; i < 3; i++) {
-        armParts.push(box(0.46, 0.09, 0.10, armDir * (0.24 + i * 0.46), 0, 0, i % 2 === 0 ? 0xe64f3c : 0xf5f2e8));
-      }
-      const arm = new THREE.Mesh(mergeParts(armParts), STATIC_MATERIAL);
-      row.staticMeshes.push(arm);
-      pivot.add(arm);
-      row.group.add(pivot);
-      gates.push({ pivot, side });
     }
     row.lamps = lamps;
-    row.gates = gates;
+
+    const glowMaterial = new THREE.MeshBasicMaterial({
+      color: 0xff3b2f,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const glowGeometry = new THREE.PlaneGeometry(TERRAIN_WIDTH, 0.9);
+    glowGeometry.rotateX(-Math.PI / 2);
+    glowGeometry.translate(0, 0.16, 0);
+    const glow = new THREE.Mesh(glowGeometry, glowMaterial);
+    row.group.add(glow);
+    row.staticMeshes.push(glow);
+    row.extraMaterials.push(glowMaterial);
+    row.trainGlow = glowMaterial;
 
     const trainDir = Math.random() < 0.5 ? 1 : -1;
     const trainMesh = new THREE.Group();
@@ -683,25 +715,32 @@ export class World {
       return;
     }
 
-    parts.push(box(0.18 * scale, 0.46 * scale, 0.18 * scale, x, 0.23 * scale, z, theme.trunk));
+    parts.push(box(0.16 * scale, 0.55 * scale, 0.16 * scale, x, 0.275 * scale, z, theme.trunk));
     if (variant === 'pine') {
-      parts.push(box(0.66 * scale, 0.42 * scale, 0.66 * scale, x, 0.53 * scale, z, green));
-      parts.push(box(0.50 * scale, 0.40 * scale, 0.50 * scale, x, 0.83 * scale, z, green));
-      parts.push(box(0.32 * scale, 0.36 * scale, 0.32 * scale, x, 1.10 * scale, z, green));
+      parts.push(box(0.60 * scale, 0.40 * scale, 0.60 * scale, x, 0.66 * scale, z, green));
+      parts.push(box(0.46 * scale, 0.38 * scale, 0.46 * scale, x, 0.96 * scale, z, green));
+      parts.push(box(0.30 * scale, 0.34 * scale, 0.30 * scale, x, 1.24 * scale, z, green));
       if (theme.id === 'snow') {
-        parts.push(box(0.68 * scale, 0.055 * scale, 0.68 * scale, x, 0.76 * scale, z, 0xf4fbfd));
-        parts.push(box(0.52 * scale, 0.05 * scale, 0.52 * scale, x, 1.04 * scale, z, 0xf4fbfd));
-        parts.push(box(0.34 * scale, 0.05 * scale, 0.34 * scale, x, 1.30 * scale, z, 0xf4fbfd));
+        parts.push(box(0.62 * scale, 0.055 * scale, 0.62 * scale, x, 0.88 * scale, z, 0xf4fbfd));
+        parts.push(box(0.48 * scale, 0.05 * scale, 0.48 * scale, x, 1.17 * scale, z, 0xf4fbfd));
+        parts.push(box(0.32 * scale, 0.05 * scale, 0.32 * scale, x, 1.43 * scale, z, 0xf4fbfd));
       }
     } else {
-      parts.push(box(0.64 * scale, 0.44 * scale, 0.64 * scale, x, 0.64 * scale, z, green));
-      parts.push(box(0.46 * scale, 0.34 * scale, 0.46 * scale, x, 0.95 * scale, z, green));
-      parts.push(box(0.22 * scale, 0.16 * scale, 0.22 * scale, x, 1.16 * scale, z, green));
+      parts.push(box(0.56 * scale, 0.48 * scale, 0.56 * scale, x, 0.73 * scale, z, green));
+      parts.push(box(0.42 * scale, 0.38 * scale, 0.42 * scale, x, 1.05 * scale, z, green));
+      parts.push(box(0.22 * scale, 0.20 * scale, 0.22 * scale, x, 1.30 * scale, z, green));
       if (theme.id === 'snow') {
-        parts.push(box(0.66 * scale, 0.055 * scale, 0.66 * scale, x, 0.87 * scale, z, 0xf4fbfd));
-        parts.push(box(0.48 * scale, 0.05 * scale, 0.48 * scale, x, 1.13 * scale, z, 0xf4fbfd));
+        parts.push(box(0.58 * scale, 0.055 * scale, 0.58 * scale, x, 0.98 * scale, z, 0xf4fbfd));
+        parts.push(box(0.44 * scale, 0.05 * scale, 0.44 * scale, x, 1.26 * scale, z, 0xf4fbfd));
       }
     }
+  }
+
+  private addSoftShadow(parts: THREE.BufferGeometry[], x: number, z: number, size: number): void {
+    const geometry = new THREE.PlaneGeometry(size, size * 0.9);
+    geometry.rotateX(-Math.PI / 2);
+    geometry.translate(x, 0.014, z);
+    parts.push(geometry);
   }
 
   private addRock(parts: THREE.BufferGeometry[], x: number, z: number, theme: Theme): void {

@@ -225,11 +225,6 @@ export class Sfx {
     this.tone(92, 0.4, 'square', 0.012, 60, 0.08);
   }
 
-  horn(): void {
-    this.tone(392, 0.18, 'square', 0.025, 392);
-    this.tone(494, 0.16, 'square', 0.018, 494, 0.02);
-  }
-
   milestone(): void {
     this.tone(740, 0.08, 'triangle', 0.025, 980);
     this.tone(1120, 0.1, 'triangle', 0.02, 1340, 0.07);

@@ -133,6 +133,9 @@ const fill = new THREE.DirectionalLight(0x8ec8ff, 0.35);
 fill.position.set(16, 8, -12);
 scene.add(fill);
 
+const CAMERA_YAW = 0.18;
+const CAMERA_SIN = Math.sin(CAMERA_YAW);
+const CAMERA_COS = Math.cos(CAMERA_YAW);
 const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 500);
 camera.position.set(0, 3.15, 5.4);
 camera.lookAt(-0.9, 1.15, 0);
@@ -541,8 +544,16 @@ function enterMenu(): void {
 
 function snapCamera(): void {
   if (!player) return;
-  camera.position.set(player.x * 0.92, 9.6, player.root.position.z + 5.4);
-  camera.lookAt(player.x * 0.92, 0.15, player.root.position.z - 2.6);
+  camera.position.set(
+    player.x + CAMERA_SIN * 5.4,
+    9.6,
+    player.root.position.z + CAMERA_COS * 5.4,
+  );
+  camera.lookAt(
+    player.x - CAMERA_SIN * 2.6,
+    0.15,
+    player.root.position.z - CAMERA_COS * 2.6,
+  );
 }
 
 function startRun(): void {
@@ -624,7 +635,6 @@ function transitionDeath(cause: 'car' | 'train' | 'water' | 'eagle'): void {
   if (cause === 'car' || cause === 'train') {
     shake = reducedMotion ? 0 : 1;
     sfx.crash();
-    if (cause === 'car') sfx.horn();
     particles?.dust(px, py + 0.1, pz, reducedMotion ? 4 : 10, [0x9a9a92, 0xd9c69a, 0x6c6c66]);
     particles?.confetti(px, py + 0.4, pz, reducedMotion ? 8 : 18);
   } else if (cause === 'water') {
@@ -938,8 +948,8 @@ function updateGameCamera(dt: number): void {
   const px = player.root.position.x;
   const pz = player.root.position.z;
   const follow = 1 - Math.exp(-dt * 6.5);
-  camera.position.x += (px * 0.92 - camera.position.x) * follow;
-  camera.position.z += (pz + 5.4 - camera.position.z) * follow;
+  camera.position.x += (px + CAMERA_SIN * 5.4 - camera.position.x) * follow;
+  camera.position.z += (pz + CAMERA_COS * 5.4 - camera.position.z) * follow;
   camera.position.y += (9.6 - camera.position.y) * follow;
   if (shake > 0 && !reducedMotion) {
     shake = Math.max(0, shake - dt * 3.2);
@@ -948,7 +958,7 @@ function updateGameCamera(dt: number): void {
   } else {
     shake = 0;
   }
-  camera.lookAt(px * 0.92, 0.15, pz - 2.6);
+  camera.lookAt(px - CAMERA_SIN * 2.6, 0.15, pz - CAMERA_COS * 2.6);
 }
 
 function updateMenuCamera(dt: number): void {
@@ -1267,6 +1277,7 @@ requestAnimationFrame(frame);
   get furthestRow() { return furthestRow; },
   get idle() { return idleTime; },
   get renderer() { return renderer; },
+  get camera() { return camera; },
   start: startRun,
   pause: pauseRun,
   setIdle: (value: number) => { idleTime = value; },
