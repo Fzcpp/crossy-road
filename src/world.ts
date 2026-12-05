@@ -656,5 +656,6 @@ export class World {
   private disposeRow(row: Row): void {
     this.group.remove(row.group);
     for (const mesh of row.staticMeshes) mesh.geometry.dispose();
+    row.lamps?.forEach((material) => material.dispose());
   }
 }

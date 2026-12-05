@@ -168,6 +168,7 @@ body.state-paused .hud { opacity: .25; }
   display: flex;
   padding: clamp(16px, 4vw, 60px);
   overflow: auto;
+  touch-action: pan-y;
 }
 .screen[hidden] { display: none !important; }
 
@@ -286,6 +287,7 @@ kbd {
   position: relative;
   width: min(510px, 92vw);
   flex: none;
+  touch-action: pan-y;
   padding: clamp(26px, 4vw, 46px);
   border: 4px solid var(--ink);
   border-radius: 30px;
@@ -420,6 +422,7 @@ kbd {
   position: relative;
   width: min(960px, 96vw);
   max-height: min(88vh, 860px);
+  touch-action: pan-y;
   margin: auto;
   padding: clamp(20px, 3vw, 34px);
   border: 4px solid var(--ink);

@@ -109,17 +109,30 @@ export function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry 
   return merged;
 }
 
+const shadowGeometry = new THREE.PlaneGeometry(1, 1);
+const shadowMaterials = new Map<number, THREE.MeshBasicMaterial>();
+
+function shadowMaterial(opacity: number): THREE.MeshBasicMaterial {
+  const key = Math.round(opacity * 100);
+  let material = shadowMaterials.get(key);
+  if (!material) {
+    material = new THREE.MeshBasicMaterial({
+      map: getBlobTexture(),
+      transparent: true,
+      depthWrite: false,
+      color: 0x000000,
+      opacity,
+    });
+    shadowMaterials.set(key, material);
+  }
+  return material;
+}
+
 export function makeShadow(width: number, depth: number, opacity = 0.36): THREE.Mesh {
-  const material = new THREE.MeshBasicMaterial({
-    map: getBlobTexture(),
-    transparent: true,
-    depthWrite: false,
-    color: 0x000000,
-    opacity,
-  });
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), material);
+  const mesh = new THREE.Mesh(shadowGeometry, shadowMaterial(opacity));
   mesh.rotation.x = -Math.PI / 2;
   mesh.position.y = 0.012;
+  mesh.scale.set(width, depth, 1);
   mesh.renderOrder = 1;
   return mesh;
 }

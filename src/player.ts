@@ -84,7 +84,7 @@ export class Player {
     this.modelPivot.rotation.set(0, Math.PI, 0);
     this.modelPivot.scale.set(1, 1, 1);
     this.shadow.position.set(0, 0.012, 0);
-    this.shadow.scale.set(1, 1, 1);
+    this.shadow.scale.set(0.78, 0.58, 1);
     (this.shadow.material as THREE.MeshBasicMaterial).opacity = 0.4;
   }
 
@@ -166,7 +166,8 @@ export class Player {
       this.modelPivot.scale.set(1 - stretch * 0.06, 1 + stretch * 0.10, 1 - stretch * 0.06);
       this.shadow.position.x = this.x;
       this.shadow.position.y = 0.012;
-      this.shadow.scale.setScalar(1 - stretch * 0.28);
+      const shadowScale = 1 - stretch * 0.28;
+      this.shadow.scale.set(0.78 * shadowScale, 0.58 * shadowScale, 1);
       (this.shadow.material as THREE.MeshBasicMaterial).opacity = 0.4 - stretch * 0.2;
 
       if (s >= 1) this.finishHop(world);
@@ -211,6 +212,7 @@ export class Player {
       return;
     }
     this.y = support.height;
+    this.root.position.y = this.y;
     this.supportLog = support.log;
     if (support.log) this.logOffset = this.x - support.log.x;
     this.landPulse = 0.16;

@@ -24,7 +24,7 @@ npm run stage       # 复制 game.html/styles.css/dist/game.js + GLB 到 site/
 
 - `game.html` 是入口；`styles.css` 是全部 UI；`src/main.ts` 是状态机和循环。
 - 修改 `src/` 后重新 `npm run build && npm run stage`。
-- 修改 `styles.css` 或 `game.html` 时 bump 页面里对应的 `?v=`；当前是 `styles.css?v=1`、`game.js?v=1`。
+- 修改 `styles.css` 或 `game.html` 时 bump 页面里对应的 `?v=`；当前是 `styles.css?v=2`、`game.js?v=2`。
 - `site/`、`dist/`、`node_modules/` 不提交；`assets/models/generated/*.glb` 提交。
 - Node 20+；没有 lint、typecheck 或测试脚本，依赖 esbuild（不做类型检查），改完必须浏览器验证。
 

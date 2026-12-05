@@ -395,8 +395,8 @@ function enterMenu(): void {
 }
 
 function snapCamera(): void {
-  camera.position.set(player.x * 0.55, 9.6, player.root.position.z + 5.4);
-  camera.lookAt(player.x * 0.75, 0.15, player.root.position.z - 2.6);
+  camera.position.set(player.x * 0.92, 9.6, player.root.position.z + 5.4);
+  camera.lookAt(player.x * 0.92, 0.15, player.root.position.z - 2.6);
 }
 
 function startRun(): void {
@@ -649,7 +649,7 @@ function updateGameCamera(dt: number): void {
   const px = player.root.position.x;
   const pz = player.root.position.z;
   const follow = 1 - Math.exp(-dt * 6.5);
-  camera.position.x += (px * 0.55 - camera.position.x) * follow;
+  camera.position.x += (px * 0.92 - camera.position.x) * follow;
   camera.position.z += (pz + 5.4 - camera.position.z) * follow;
   camera.position.y += (9.6 - camera.position.y) * follow;
   if (shake > 0) {
@@ -657,7 +657,7 @@ function updateGameCamera(dt: number): void {
     camera.position.x += (Math.random() - 0.5) * shake * 0.36;
     camera.position.y += (Math.random() - 0.5) * shake * 0.20;
   }
-  camera.lookAt(px * 0.75, 0.15, pz - 2.6);
+  camera.lookAt(px * 0.92, 0.15, pz - 2.6);
 }
 
 function updateMenuCamera(dt: number): void {
