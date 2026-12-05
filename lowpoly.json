@@ -1,0 +1,17 @@
+{
+  "$schema": "https://fzcpp.github.io/lowpoly-game/lowpoly.schema.json",
+  "id": "crossy-road",
+  "title": "天天过马路 3D",
+  "subtitle": "Crossy Road · 无尽跳跃复刻",
+  "description": "一步一格的无尽过马路：躲汽车、踩木头过河、避开火车，别让老鹰抓到你。收集金币解锁 8 名方块角色，挑战最远纪录。",
+  "tags": ["跳跃", "无尽", "休闲", "3D"],
+  "status": "playable",
+  "entry": "game.html",
+  "cover": "cover.svg",
+  "accent": "#ffd447",
+  "featured": true,
+  "order": 25,
+  "players": "1 人",
+  "genre": "无尽跳跃",
+  "repo": "https://github.com/Fzcpp/crossy-road"
+}

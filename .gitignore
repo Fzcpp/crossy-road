@@ -1,0 +1,7 @@
+node_modules/
+dist/
+site/
+*.log
+
+# forma preview PNGs are generated locally and not part of the runtime.
+assets/models/generated/*.png
