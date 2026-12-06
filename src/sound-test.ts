@@ -39,15 +39,13 @@ const soundGroups: Array<{ title: string; subtitle: string; container: string; s
   },
   {
     title: '世界与奖励',
-    subtitle: '金币、纪录和火车',
+    subtitle: '金币、纪录和奖励反馈',
     container: 'world-grid',
     sounds: [
       { name: '金币', note: '拾取一枚金币', play: () => sfx.coin() },
       { name: '里程碑', note: '每 10 格奖励', play: () => sfx.milestone() },
       { name: '地貌切换', note: '进入新地貌', play: () => sfx.theme() },
       { name: '新纪录', note: '越过纪录门', play: () => sfx.record() },
-      { name: '火车预警铃', note: '附近火车即将通过', play: () => sfx.bell() },
-      { name: '火车轰鸣', note: '火车从身边驶过', play: () => sfx.trainRumble() },
     ],
   },
   {

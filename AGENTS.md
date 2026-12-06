@@ -54,7 +54,7 @@ npm run verify      # typecheck + test + build + stage
 - `src/stage.ts`：菜单展示台和角色切换。
 - `src/models.ts`：GLB 加载、缓存 manifest、角色缩略图。
 - `src/save.ts`：存档迁移、前 10 名成绩、局数/累计格数/累计金币。
-- `src/audio.ts`：程序化 SFX、角色声线、蓄力音、火车、环境风声。
+- `src/audio.ts`：程序化 SFX、角色声线、蓄力音、环境风声；火车不播放专属音效。
 
 ## 玩法规则
 

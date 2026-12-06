@@ -237,17 +237,6 @@ export class Sfx {
     this.tone(1100, 0.16, 'square', 0.016, 320, 0.12);
   }
 
-  bell(): void {
-    this.tone(1180, 0.32, 'sine', 0.035, 1120);
-    this.tone(1570, 0.22, 'sine', 0.018, 1500, 0.02);
-  }
-
-  trainRumble(): void {
-    this.noise(0.7, 0.045, 420);
-    this.tone(62, 0.65, 'sawtooth', 0.028, 38);
-    this.tone(92, 0.4, 'square', 0.012, 60, 0.08);
-  }
-
   milestone(): void {
     this.tone(740, 0.08, 'triangle', 0.025, 980);
     this.tone(1120, 0.1, 'triangle', 0.02, 1340, 0.07);

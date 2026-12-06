@@ -1171,12 +1171,8 @@ function frame(): void {
       for (const event of world.consumeTrainEvents()) {
         const distance = Math.abs(event.row - player.row);
         if (event.kind === 'warn') {
-          if (distance <= 7) {
-            sfx.bell();
-            showTrainWarning();
-          }
+          if (distance <= 7) showTrainWarning();
         } else if (distance <= 6) {
-          sfx.trainRumble();
           if (!reducedMotion) shake = Math.max(shake, 0.4);
         }
       }
