@@ -23,6 +23,7 @@ type GameState = 'loading' | 'menu' | 'playing' | 'paused' | 'dying' | 'over' | 
 type Modal = 'shop' | 'records' | 'tutorial';
 
 interface ChargeState {
+  source: 'pointer' | 'keyboard';
   pointerId: number;
   startX: number;
   startY: number;
@@ -729,12 +730,13 @@ function updateChargeDirection(dir: MoveDirection): void {
   player?.setChargeDirection(dir.dx, dir.dz);
 }
 
-function beginCharge(event: PointerEvent): void {
+function beginCharge(event?: PointerEvent): void {
   if (state !== 'playing' || charge || !player) return;
   charge = {
-    pointerId: event.pointerId,
-    startX: event.clientX,
-    startY: event.clientY,
+    source: event ? 'pointer' : 'keyboard',
+    pointerId: event?.pointerId ?? -1,
+    startX: event?.clientX ?? window.innerWidth / 2,
+    startY: event?.clientY ?? window.innerHeight / 2,
     startedAt: performance.now(),
     amount: 0,
     dir: { dx: 0, dz: 1 },
@@ -746,9 +748,11 @@ function beginCharge(event: PointerEvent): void {
   chargeHudEl.classList.remove('is-full');
   chargeHudEl.hidden = false;
   sfx.chargeStart();
-  try {
-    canvas.setPointerCapture(event.pointerId);
-  } catch {}
+  if (event) {
+    try {
+      canvas.setPointerCapture(event.pointerId);
+    } catch {}
+  }
 }
 
 function updateCharge(): void {
@@ -792,14 +796,14 @@ canvas.addEventListener('pointerdown', (event) => {
 });
 
 canvas.addEventListener('pointermove', (event) => {
-  if (!charge || event.pointerId !== charge.pointerId) return;
+  if (!charge || charge.source !== 'pointer' || event.pointerId !== charge.pointerId) return;
   const dir = directionForDrag(event.clientX - charge.startX, event.clientY - charge.startY);
   charge.dir = dir;
   updateChargeDirection(dir);
 });
 
 canvas.addEventListener('pointerup', (event) => {
-  if (!charge || event.pointerId !== charge.pointerId) return;
+  if (!charge || charge.source !== 'pointer' || event.pointerId !== charge.pointerId) return;
   const dir = directionForDrag(event.clientX - charge.startX, event.clientY - charge.startY);
   charge.dir = dir;
   updateChargeDirection(dir);
@@ -807,7 +811,7 @@ canvas.addEventListener('pointerup', (event) => {
 });
 
 canvas.addEventListener('pointercancel', (event) => {
-  if (!charge || event.pointerId !== charge.pointerId) return;
+  if (!charge || charge.source !== 'pointer' || event.pointerId !== charge.pointerId) return;
   cancelCharge();
 });
 
@@ -877,7 +881,7 @@ window.addEventListener('keydown', (event) => {
       return;
     }
     if (state === 'playing' && code === 'Space') {
-      hop(0, 1);
+      beginCharge();
       return;
     }
   }
@@ -889,10 +893,34 @@ window.addEventListener('keydown', (event) => {
   }
 
   if (state !== 'playing') return;
+
+  // While Space is held, direction keys choose the release direction instead
+  // of hopping immediately, mirroring a mouse drag during charge.
+  if (charge?.source === 'keyboard') {
+    let dir: MoveDirection | null = null;
+    if (code === 'ArrowUp' || code === 'KeyW') dir = { dx: 0, dz: 1 };
+    else if (code === 'ArrowDown' || code === 'KeyS') dir = { dx: 0, dz: -1 };
+    else if (code === 'ArrowLeft' || code === 'KeyA') dir = { dx: -1, dz: 0 };
+    else if (code === 'ArrowRight' || code === 'KeyD') dir = { dx: 1, dz: 0 };
+    if (dir) {
+      charge.dir = dir;
+      updateChargeDirection(dir);
+      return;
+    }
+  }
+
   if (code === 'ArrowUp' || code === 'KeyW') hop(0, 1);
   else if (code === 'ArrowDown' || code === 'KeyS') hop(0, -1);
   else if (code === 'ArrowLeft' || code === 'KeyA') hop(-1, 0);
   else if (code === 'ArrowRight' || code === 'KeyD') hop(1, 0);
+});
+
+window.addEventListener('keyup', (event) => {
+  if (event.code !== 'Space') return;
+  if (state === 'playing' && charge?.source === 'keyboard') {
+    event.preventDefault();
+    finishCharge(true);
+  }
 });
 
 /* ------------------------------------------------------------------ ui wiring */
