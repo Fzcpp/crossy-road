@@ -118,7 +118,8 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
-renderer.shadowMap.enabled = false;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0xc6efff, 22, 62);
@@ -129,10 +130,30 @@ const hemi = new THREE.HemisphereLight(0xd6f0ff, 0x7f8a5a, 1.15);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff8e0, 2.25);
 sun.position.set(-18, 34, 14);
+sun.castShadow = true;
+const shadowResolution = window.matchMedia('(pointer: coarse)').matches ? 1024 : 2048;
+sun.shadow.mapSize.set(shadowResolution, shadowResolution);
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = 90;
+sun.shadow.camera.left = -20;
+sun.shadow.camera.right = 20;
+sun.shadow.camera.top = 20;
+sun.shadow.camera.bottom = -20;
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.025;
+sun.shadow.camera.updateProjectionMatrix();
 scene.add(sun);
+scene.add(sun.target);
 const fill = new THREE.DirectionalLight(0x8ec8ff, 0.35);
 fill.position.set(16, 8, -12);
 scene.add(fill);
+
+function updateSunFocus(x: number, z: number): void {
+  sun.position.set(x - 18, 34, z + 14);
+  sun.target.position.set(x, 0, z);
+  sun.target.updateMatrixWorld();
+}
+updateSunFocus(0, 0);
 
 const CAMERA_YAW = 0.18;
 const CAMERA_SIN = Math.sin(CAMERA_YAW);
@@ -526,10 +547,7 @@ function setState(next: GameState): void {
 
 function setVisibleGameplay(visible: boolean): void {
   if (world) world.setVisible(visible);
-  if (player) {
-    player.root.visible = visible;
-    player.shadow.visible = visible;
-  }
+  if (player) player.root.visible = visible;
   if (stage) stage.group.visible = !visible;
   if (eagleGroup) eagleGroup.visible = false;
   eagleWarningEl.hidden = true;
@@ -991,6 +1009,7 @@ function updateGameCamera(dt: number): void {
     shake = 0;
   }
   camera.lookAt(px - CAMERA_SIN * CAMERA_LOOK_AHEAD, CAMERA_TARGET_Y, pz - CAMERA_COS * CAMERA_LOOK_AHEAD);
+  updateSunFocus(px, pz - 2);
 }
 
 function updateMenuCamera(dt: number): void {
@@ -998,6 +1017,7 @@ function updateMenuCamera(dt: number): void {
   const angle = Math.sin(menuTime * 0.23) * 0.42;
   camera.position.set(Math.sin(angle) * 5.4 - 0.35, 3.15, Math.cos(angle) * 5.4);
   camera.lookAt(-0.9, 1.15, 0);
+  updateSunFocus(0, 0);
   if (stage) {
     stage.holder.rotation.y = Math.sin(menuTime * 0.7) * 0.10;
     stage.holder.position.y = 0.20 + Math.sin(menuTime * 1.5) * 0.018;
@@ -1242,13 +1262,17 @@ async function boot(): Promise<void> {
 
     player = new Player(scene, templates[save.character] ?? templates.chicken);
     player.root.visible = false;
-    player.shadow.visible = false;
     player.reducedMotion = reducedMotion;
 
     particles = new Particles(scene);
     eagleGroup = new THREE.Group();
     const eagleModel = new THREE.Group();
-    eagleModel.add(eagleTemplate.clone(true));
+    const eagleClone = eagleTemplate.clone(true);
+    eagleClone.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.isMesh) mesh.castShadow = true;
+    });
+    eagleModel.add(eagleClone);
     eagleModel.scale.setScalar(0.95);
     eagleGroup.add(eagleModel);
     eagleGroup.visible = false;

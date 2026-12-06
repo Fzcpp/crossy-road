@@ -3,7 +3,6 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 /** Shared runtime textures, low-poly geometry helpers and the sky system. */
 
-let blobTexture: THREE.Texture | null = null;
 let glowTexture: THREE.Texture | null = null;
 let waterTexture: THREE.Texture | null = null;
 
@@ -16,21 +15,6 @@ export function canvasTexture(draw: (ctx: CanvasRenderingContext2D, w: number, h
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
-}
-
-export function getBlobTexture(): THREE.Texture {
-  if (!blobTexture) {
-    blobTexture = canvasTexture((ctx, w, h) => {
-      const g = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
-      g.addColorStop(0, 'rgba(0,0,0,.92)');
-      g.addColorStop(0.38, 'rgba(0,0,0,.55)');
-      g.addColorStop(0.72, 'rgba(0,0,0,.16)');
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, w, h);
-    });
-  }
-  return blobTexture;
 }
 
 export function getGlowTexture(): THREE.Texture {
@@ -107,34 +91,6 @@ export function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry 
   if (!merged) throw new Error('mergeGeometries failed');
   parts.forEach((part) => part.dispose());
   return merged;
-}
-
-const shadowGeometry = new THREE.PlaneGeometry(1, 1);
-const shadowMaterials = new Map<number, THREE.MeshBasicMaterial>();
-
-function shadowMaterial(opacity: number): THREE.MeshBasicMaterial {
-  const key = Math.round(opacity * 100);
-  let material = shadowMaterials.get(key);
-  if (!material) {
-    material = new THREE.MeshBasicMaterial({
-      map: getBlobTexture(),
-      transparent: true,
-      depthWrite: false,
-      color: 0x000000,
-      opacity,
-    });
-    shadowMaterials.set(key, material);
-  }
-  return material;
-}
-
-export function makeShadow(width: number, depth: number, opacity = 0.36): THREE.Mesh {
-  const mesh = new THREE.Mesh(shadowGeometry, shadowMaterial(opacity));
-  mesh.rotation.x = -Math.PI / 2;
-  mesh.position.y = 0.012;
-  mesh.scale.set(width, depth, 1);
-  mesh.renderOrder = 1;
-  return mesh;
 }
 
 export type VehicleKind = 'car' | 'truck' | 'bus';
@@ -288,7 +244,10 @@ const TRAIN_MATERIAL = new THREE.MeshStandardMaterial({
 });
 
 export function makeTrainMesh(color: number): THREE.Mesh {
-  return new THREE.Mesh(trainGeometry(color), TRAIN_MATERIAL);
+  const mesh = new THREE.Mesh(trainGeometry(color), TRAIN_MATERIAL);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
 }
 
 export function makeLabelTexture(text: string, accent = '#ffd447'): THREE.Texture {
@@ -318,8 +277,8 @@ const VEHICLE_MATERIAL = new THREE.MeshStandardMaterial({
 
 export function makeVehicleMesh(kind: VehicleKind, color: number): THREE.Mesh {
   const mesh = new THREE.Mesh(vehicleGeometry(kind, color), VEHICLE_MATERIAL);
-  mesh.castShadow = false;
-  mesh.receiveShadow = false;
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
   return mesh;
 }
 
@@ -331,7 +290,10 @@ const LOG_MATERIAL = new THREE.MeshStandardMaterial({
 });
 
 export function makeLogMesh(length: number): THREE.Mesh {
-  return new THREE.Mesh(logGeometry(length), LOG_MATERIAL);
+  const mesh = new THREE.Mesh(logGeometry(length), LOG_MATERIAL);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
 }
 
 /* ------------------------------------------------------------------ sky */

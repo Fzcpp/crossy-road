@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { COLS, HOP_DURATION, HOP_HEIGHT } from './config';
 import { instantiate } from './models';
-import { makeShadow } from './visuals';
 import type { LogObject, Support, World } from './world';
 
 export type DeathCause = 'car' | 'train' | 'water' | 'eagle';
@@ -31,7 +30,6 @@ const TAU = Math.PI * 2;
 export class Player {
   readonly root = new THREE.Group();
   readonly modelPivot = new THREE.Group();
-  readonly shadow: THREE.Mesh;
 
   row = 0;
   col = 0;
@@ -62,8 +60,6 @@ export class Player {
     this.setCharacter(template);
     this.root.rotation.y = 0;
     scene.add(this.root);
-    this.shadow = makeShadow(0.78, 0.58, 0.4);
-    scene.add(this.shadow);
     this.chargeMaterial = new THREE.MeshBasicMaterial({
       color: 0x7ddc4c,
       transparent: true,
@@ -112,9 +108,6 @@ export class Player {
     this.modelPivot.position.set(0, 0, 0);
     this.modelPivot.rotation.set(0, Math.PI, 0);
     this.modelPivot.scale.set(1, 1, 1);
-    this.shadow.position.set(0, 0.012, 0);
-    this.shadow.scale.set(0.78, 0.58, 1);
-    (this.shadow.material as THREE.MeshBasicMaterial).opacity = 0.4;
   }
 
   get hopping(): boolean {
@@ -227,19 +220,12 @@ export class Player {
 
       const stretch = Math.sin(Math.PI * s);
       this.modelPivot.scale.set(1 - stretch * 0.06, 1 + stretch * 0.10, 1 - stretch * 0.06);
-      this.shadow.position.x = this.x;
-      this.shadow.position.y = 0.012;
-      const shadowScale = 1 - stretch * 0.28;
-      this.shadow.scale.set(0.78 * shadowScale, 0.58 * shadowScale, 1);
-      (this.shadow.material as THREE.MeshBasicMaterial).opacity = 0.4 - stretch * 0.2;
 
       if (s >= 1) this.finishHop(world);
     } else {
       this.root.position.x = this.x;
       this.root.position.z = -this.row;
       this.root.position.y = this.y;
-      this.shadow.position.x = this.x;
-      this.shadow.position.y = this.y + 0.012;
     }
 
     if (!this.hop && this.supportLog) {
@@ -306,19 +292,16 @@ export class Player {
       this.y -= dt * 0.85;
       this.root.position.y = this.y;
       this.modelPivot.rotation.z += dt * 1.6;
-      (this.shadow.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.32 - t * 0.5);
     } else if (this.deathCause === 'eagle') {
       this.y += dt * (2.2 + t * 2.2);
       this.root.position.y = this.y;
       this.root.rotation.z = Math.min(1.4, t * 2.4);
       this.root.rotation.x = Math.min(0.8, t * 1.4);
-      (this.shadow.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.36 - t * 0.7);
     } else {
       const squash = Math.min(1, t * 8);
       this.modelPivot.scale.set(1 + squash * 0.35, Math.max(0.10, 1 - squash * 0.9), 1 + squash * 0.30);
       this.root.rotation.z = Math.min(0.9, t * 4);
       this.root.position.y = this.y + Math.sin(Math.min(Math.PI, t * 4)) * 0.22;
-      (this.shadow.material as THREE.MeshBasicMaterial).opacity = 0.32;
     }
   }
 

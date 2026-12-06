@@ -39,7 +39,8 @@ npm run verify      # typecheck + test + build + stage
 - 源文件：`assets/models/src/char_*.forma`、`eagle.forma`、`coin.forma`。
 - 重新导出：`npm run models`；然后 `npm run verify`。
 - 道具盒体与地形在 `src/visuals.ts`（`box`、`mergeParts`、`vehicleGeometry`、`logGeometry`、`trainGeometry`）和 `src/world.ts` 里生成；使用顶点色合并几何以控制 draw call。
-- 阴影、粒子、车辆/木头/火车几何都共享缓存；新增动态物件时不要把共享几何在行回收里 dispose。
+- 场景使用跟随玩家的实时方向光阴影（`renderer.shadowMap` + `sun.shadow`），角色、车辆、木头、火车、树木和地形都要正确设置 `castShadow` / `receiveShadow`；不要再加贴片假阴影。
+- 粒子、车辆/木头/火车几何都共享缓存；新增动态物件时不要把共享几何在行回收里 dispose。
 
 ## 模块与接线
 

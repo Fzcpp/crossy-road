@@ -71,7 +71,7 @@ export function instantiate(template: THREE.Object3D): THREE.Object3D {
   clone.traverse((object) => {
     const mesh = object as THREE.Mesh;
     if (mesh.isMesh) {
-      mesh.castShadow = false;
+      mesh.castShadow = true;
       mesh.receiveShadow = false;
     }
   });

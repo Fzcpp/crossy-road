@@ -2,11 +2,9 @@ import * as THREE from 'three';
 import { COLS, LILY_TOP, LOG_TOP, TERRAIN_WIDTH, TRAFFIC_WIDTH } from './config';
 import {
   box,
-  getBlobTexture,
   getWaterTexture,
   makeLabelTexture,
   makeLogMesh,
-  makeShadow,
   makeTrainMesh,
   makeVehicleMesh,
   mergeParts,
@@ -98,14 +96,6 @@ const STATIC_MATERIAL = new THREE.MeshStandardMaterial({
 const GLOW_MATERIAL = new THREE.MeshBasicMaterial({
   vertexColors: true,
   toneMapped: false,
-});
-
-const SOFT_SHADOW_MATERIAL = new THREE.MeshBasicMaterial({
-  map: getBlobTexture(),
-  transparent: true,
-  depthWrite: false,
-  color: 0x000000,
-  opacity: 0.18,
 });
 
 const DIRT_COLOR_FALLBACK = 0x7a5a35;
@@ -359,6 +349,7 @@ export class World {
       STATIC_MATERIAL,
     );
     base.position.y = -0.26;
+    base.receiveShadow = true;
     row.group.add(base);
     row.staticMeshes.push(base);
 
@@ -367,6 +358,7 @@ export class World {
       STATIC_MATERIAL,
     );
     dirt.position.y = -0.62;
+    dirt.receiveShadow = true;
     row.group.add(dirt);
     row.staticMeshes.push(dirt);
 
@@ -378,6 +370,7 @@ export class World {
       if (row.index === 0) this.addBush(welcomeParts, -4.6, -0.15, theme);
       if (row.index === 1) this.addBush(welcomeParts, 4.2, 0.1, theme);
       const mesh = new THREE.Mesh(mergeParts(welcomeParts), STATIC_MATERIAL);
+      mesh.receiveShadow = true;
       row.group.add(mesh);
       row.staticMeshes.push(mesh);
       return;
@@ -385,7 +378,6 @@ export class World {
 
     const parts: THREE.BufferGeometry[] = [];
     const glowParts: THREE.BufferGeometry[] = [];
-    const shadowParts: THREE.BufferGeometry[] = [];
     for (let i = 0; i < 3; i++) {
       const patchX = (Math.random() - 0.5) * (TERRAIN_WIDTH - 2);
       const patchZ = (Math.random() - 0.5) * 0.55;
@@ -405,11 +397,9 @@ export class World {
       if (roll < treeEnd) {
         const scale = TREE_SCALE_MIN + Math.random() * (TREE_SCALE_MAX - TREE_SCALE_MIN);
         this.addTree(parts, x, z, scale, theme.treeVariant, theme);
-        this.addSoftShadow(shadowParts, x, z, 0.78 * scale);
         if (playable) row.blocked.add(col);
       } else if (roll < rockEnd) {
         this.addRock(parts, x, z, theme);
-        this.addSoftShadow(shadowParts, x, z, 0.46);
         if (playable) row.blocked.add(col);
       } else if (roll < bushEnd) {
         this.addBush(parts, x, z, theme);
@@ -430,6 +420,8 @@ export class World {
 
     if (parts.length) {
       const mesh = new THREE.Mesh(mergeParts(parts), STATIC_MATERIAL);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
       row.group.add(mesh);
       row.staticMeshes.push(mesh);
     }
@@ -437,12 +429,6 @@ export class World {
       const glow = new THREE.Mesh(mergeParts(glowParts), GLOW_MATERIAL);
       row.group.add(glow);
       row.staticMeshes.push(glow);
-    }
-    if (shadowParts.length) {
-      const shadows = new THREE.Mesh(mergeParts(shadowParts), SOFT_SHADOW_MATERIAL);
-      shadows.renderOrder = 1;
-      row.group.add(shadows);
-      row.staticMeshes.push(shadows);
     }
 
     if (row.index >= 4 && Math.random() < 0.22) {
@@ -464,6 +450,7 @@ export class World {
       STATIC_MATERIAL,
     );
     base.position.y = -0.26;
+    base.receiveShadow = true;
     row.group.add(base);
     row.staticMeshes.push(base);
 
@@ -475,6 +462,7 @@ export class World {
       parts.push(box(0.42, 0.012, 0.09, side * (TERRAIN_WIDTH / 2 - 0.7), 0.012, 0.455, 0xe8e2c6));
     }
     const markings = new THREE.Mesh(mergeParts(parts), STATIC_MATERIAL);
+    markings.receiveShadow = true;
     row.group.add(markings);
     row.staticMeshes.push(markings);
 
@@ -488,9 +476,6 @@ export class World {
       const color = VEHICLE_COLORS[Math.floor(Math.random() * VEHICLE_COLORS.length)];
       const mesh = new THREE.Group();
       mesh.add(makeVehicleMesh(kind, color));
-      const shadow = makeShadow(kind === 'car' ? 1.85 : kind === 'truck' ? 3.0 : 2.85, 0.84, 0.28);
-      shadow.position.y = 0.015;
-      mesh.add(shadow);
       const len = kind === 'car' ? 1.58 : kind === 'truck' ? 2.72 : 2.65;
       const x = -TRAFFIC_WIDTH / 2 + spacing * (i + 0.5) + (Math.random() - 0.5) * 0.8;
       mesh.position.set(x, 0, 0);
@@ -509,6 +494,7 @@ export class World {
     const theme = row.theme;
     const water = new THREE.Mesh(new THREE.BoxGeometry(TERRAIN_WIDTH, 0.46, 1.01), this.waterMaterial(theme));
     water.position.y = -0.24;
+    water.receiveShadow = true;
     row.group.add(water);
     row.staticMeshes.push(water);
 
@@ -547,9 +533,6 @@ export class World {
     for (let i = 0; i < count; i++) {
       const mesh = new THREE.Group();
       mesh.add(makeLogMesh(len));
-      const shadow = makeShadow(len * 1.05, 0.62, 0.22);
-      shadow.position.y = 0.015;
-      mesh.add(shadow);
       const x = -TRAFFIC_WIDTH / 2 + spacing * (i + 0.5) + (Math.random() - 0.5) * 0.5;
       mesh.position.set(x, 0.11, 0);
       row.group.add(mesh);
@@ -558,6 +541,7 @@ export class World {
 
     if (parts.length) {
       const mesh = new THREE.Mesh(mergeParts(parts), STATIC_MATERIAL);
+      mesh.receiveShadow = true;
       row.group.add(mesh);
       row.staticMeshes.push(mesh);
     }
@@ -570,6 +554,7 @@ export class World {
       STATIC_MATERIAL,
     );
     base.position.y = -0.26;
+    base.receiveShadow = true;
     row.group.add(base);
     row.staticMeshes.push(base);
 
@@ -595,6 +580,8 @@ export class World {
       }
     }
     const track = new THREE.Mesh(mergeParts(parts), STATIC_MATERIAL);
+    track.castShadow = true;
+    track.receiveShadow = true;
     row.group.add(track);
     row.staticMeshes.push(track);
 
@@ -603,6 +590,7 @@ export class World {
       const lampMaterial = new THREE.MeshBasicMaterial({ color: 0x421713 });
       const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.20, 0.10), lampMaterial);
       lamp.position.set(side * RAIL_LAMP_X, 1.02, 0.47);
+      lamp.castShadow = true;
       row.group.add(lamp);
       lamps.push(lampMaterial);
     }
@@ -629,9 +617,6 @@ export class World {
     const body = makeTrainMesh(TRAIN_COLORS[Math.floor(Math.random() * TRAIN_COLORS.length)]);
     trainMesh.rotation.y = trainDir < 0 ? Math.PI : 0;
     trainMesh.add(body);
-    const shadow = makeShadow(TRAIN_LENGTH, 0.9, 0.3);
-    shadow.position.y = 0.02;
-    trainMesh.add(shadow);
     trainMesh.visible = false;
     row.group.add(trainMesh);
     row.train = {
@@ -661,6 +646,8 @@ export class World {
       parts.push(box(0.16, 0.30, 0.08, x, 3.10, 0.05, 0xff6d6d));
     }
     const arch = new THREE.Mesh(mergeParts(parts), STATIC_MATERIAL);
+    arch.castShadow = true;
+    arch.receiveShadow = true;
     row.group.add(arch);
     row.staticMeshes.push(arch);
 
@@ -681,6 +668,10 @@ export class World {
 
   private addCoin(row: Row, col: number, y: number): void {
     const mesh = this.coinTemplate.clone(true);
+    mesh.traverse((object) => {
+      const item = object as THREE.Mesh;
+      if (item.isMesh) item.castShadow = true;
+    });
     mesh.position.set(col, y, 0);
     mesh.rotation.y = Math.random() * Math.PI;
     row.group.add(mesh);
@@ -734,13 +725,6 @@ export class World {
         parts.push(box(0.44 * scale, 0.05 * scale, 0.44 * scale, x, 1.26 * scale, z, 0xf4fbfd));
       }
     }
-  }
-
-  private addSoftShadow(parts: THREE.BufferGeometry[], x: number, z: number, size: number): void {
-    const geometry = new THREE.PlaneGeometry(size, size * 0.9);
-    geometry.rotateX(-Math.PI / 2);
-    geometry.translate(x, 0.014, z);
-    parts.push(geometry);
   }
 
   private addRock(parts: THREE.BufferGeometry[], x: number, z: number, theme: Theme): void {

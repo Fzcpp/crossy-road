@@ -51,6 +51,8 @@ export function createStage(scene: THREE.Scene, coinTemplate: THREE.Object3D): S
     metalness: 0,
     flatShading: true,
   }));
+  staticMesh.castShadow = true;
+  staticMesh.receiveShadow = true;
   group.add(staticMesh);
 
   const pedestal = new THREE.Mesh(
@@ -58,6 +60,8 @@ export function createStage(scene: THREE.Scene, coinTemplate: THREE.Object3D): S
     new THREE.MeshStandardMaterial({ color: 0xe2d4a8, roughness: 0.72, metalness: 0.02, flatShading: true }),
   );
   pedestal.position.y = 0.10;
+  pedestal.castShadow = true;
+  pedestal.receiveShadow = true;
   group.add(pedestal);
 
   const holder = new THREE.Group();
