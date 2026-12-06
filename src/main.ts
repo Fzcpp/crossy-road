@@ -137,6 +137,10 @@ scene.add(fill);
 const CAMERA_YAW = 0.18;
 const CAMERA_SIN = Math.sin(CAMERA_YAW);
 const CAMERA_COS = Math.cos(CAMERA_YAW);
+const CAMERA_HEIGHT = 12.4;
+const CAMERA_BACK = 7.0;
+const CAMERA_LOOK_AHEAD = 3.4;
+const CAMERA_TARGET_Y = 0.15;
 const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 500);
 camera.position.set(0, 3.15, 5.4);
 camera.lookAt(-0.9, 1.15, 0);
@@ -546,14 +550,14 @@ function enterMenu(): void {
 function snapCamera(): void {
   if (!player) return;
   camera.position.set(
-    player.x + CAMERA_SIN * 5.4,
-    9.6,
-    player.root.position.z + CAMERA_COS * 5.4,
+    player.x + CAMERA_SIN * CAMERA_BACK,
+    CAMERA_HEIGHT,
+    player.root.position.z + CAMERA_COS * CAMERA_BACK,
   );
   camera.lookAt(
-    player.x - CAMERA_SIN * 2.6,
-    0.15,
-    player.root.position.z - CAMERA_COS * 2.6,
+    player.x - CAMERA_SIN * CAMERA_LOOK_AHEAD,
+    CAMERA_TARGET_Y,
+    player.root.position.z - CAMERA_COS * CAMERA_LOOK_AHEAD,
   );
 }
 
@@ -976,9 +980,9 @@ function updateGameCamera(dt: number): void {
   const px = player.root.position.x;
   const pz = player.root.position.z;
   const follow = 1 - Math.exp(-dt * 6.5);
-  camera.position.x += (px + CAMERA_SIN * 5.4 - camera.position.x) * follow;
-  camera.position.z += (pz + CAMERA_COS * 5.4 - camera.position.z) * follow;
-  camera.position.y += (9.6 - camera.position.y) * follow;
+  camera.position.x += (px + CAMERA_SIN * CAMERA_BACK - camera.position.x) * follow;
+  camera.position.z += (pz + CAMERA_COS * CAMERA_BACK - camera.position.z) * follow;
+  camera.position.y += (CAMERA_HEIGHT - camera.position.y) * follow;
   if (shake > 0 && !reducedMotion) {
     shake = Math.max(0, shake - dt * 3.2);
     camera.position.x += (Math.random() - 0.5) * shake * 0.36;
@@ -986,7 +990,7 @@ function updateGameCamera(dt: number): void {
   } else {
     shake = 0;
   }
-  camera.lookAt(px - CAMERA_SIN * 2.6, 0.15, pz - CAMERA_COS * 2.6);
+  camera.lookAt(px - CAMERA_SIN * CAMERA_LOOK_AHEAD, CAMERA_TARGET_Y, pz - CAMERA_COS * CAMERA_LOOK_AHEAD);
 }
 
 function updateMenuCamera(dt: number): void {
