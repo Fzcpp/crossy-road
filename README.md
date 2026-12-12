@@ -75,7 +75,7 @@ npm test           # Vitest：方向判定、地形生成、存档
 npm run build      # esbuild -> dist/game.js
 npm run stage      # 复制入口、样式、bundle、GLB、manifest 到 site/
 npm run verify     # typecheck + test + build + stage
-npm run models     # 修改 .forma 后重新导出 GLB（需要全局 forma）
+npm run models     # 修改 .forma 后重新导出 GLB（需要全局 sculta）
 ```
 
 `npm run stage` 会：
@@ -118,10 +118,10 @@ npm run models     # 修改 .forma 后重新导出 GLB（需要全局 forma）
 
 ## 资产
 
-- 角色、老鹰和金币是 forma 源文件：
+- 角色、老鹰和金币是 Sculta 源文件：
   - 源文件：`assets/models/src/*.forma`
   - 导出的 GLB：`assets/models/generated/*.glb`（已提交）
-  - 修改源文件后运行 `npm run models`；需要全局 `forma`
+  - 修改源文件后运行 `npm run models`；需要全局 `sculta`
 - 车辆、树木、地形、天空、水纹、粒子、UI 和音频都在运行时程序生成或合成；没有外部 CDN、图片、音频或字体依赖。
 - 封面 `cover.svg` 是从游戏菜单场景截取并叠加标题的原创图，内嵌同项目生成的 PNG。
 - `favicon.svg` 是项目原创图标。
@@ -146,7 +146,7 @@ src/input.ts          拖动方向判定（可单测）
 src/config.ts         常量、角色表、音效键
 tests/                Vitest 单元测试
 tools/                模型导出、site 暂存与缓存哈希
-assets/models/        forma 源文件和生成 GLB
+assets/models/        Sculta 源文件和生成 GLB
 ```
 
 ## 设计说明

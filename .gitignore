@@ -6,5 +6,5 @@ coverage/
 *.tsbuildinfo
 *.log
 
-# forma preview PNGs are generated locally and not part of the runtime.
+# Sculta preview PNGs are generated locally and not part of the runtime.
 assets/models/generated/*.png

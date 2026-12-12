@@ -8,8 +8,8 @@
 
 - 运行时 UI 和文案保持全中文；英文只用于 `CROSSY ROAD` 品牌说明和少量装饰。
 - 只使用原创或程序生成资产；不引入外部 CDN、字体、贴图、音频或原作素材。
-- 角色、老鹰、金币等正式模型放在 `assets/models/src/*.forma`，用全局 `forma` 导出 GLB；不要把角色盒子几何硬编码进 TypeScript。车辆、地形、粒子、主题和 UI 属于程序化场景资产，可在 `src/visuals.ts` / `src/world.ts` / `src/particles.ts` 维护。
-- 已提交的 GLB 是运行时资产，CI 不需要全局 forma；只有修改 `.forma` 后才运行 `npm run models`。
+- 角色、老鹰、金币等正式模型放在 `assets/models/src/*.forma`，用全局 `sculta` 导出 GLB；不要把角色盒子几何硬编码进 TypeScript。车辆、地形、粒子、主题和 UI 属于程序化场景资产，可在 `src/visuals.ts` / `src/world.ts` / `src/particles.ts` 维护。
+- 已提交的 GLB 是运行时资产，CI 不需要全局 sculta；只有修改 `.forma` 后才运行 `npm run models`。
 - 游戏部署在总站 `/lowpoly-game/games/crossy-road/`，所有运行时资源必须用相对路径。
 - 退出按钮通过 `postMessage({ type: 'lowpoly:exit', game: 'crossy-road' })` 通知总站，不直接操作 `window.top`。
 - 音频必须由用户手势后初始化；不自动播放背景音乐，环境风声也要跟随音效开关和游戏状态。
@@ -35,7 +35,7 @@ npm run verify      # typecheck + test + build + stage
 
 ## 资产生成
 
-- forma 使用 Z-up；导出 glTF 后 Three.js 的 `x = forma x`、`y = forma z`、`z = -forma y`。角色正面朝 +Z，游戏中通过 `modelPivot.rotation.y = π + facing` 转向前进方向。
+- Sculta 使用 Z-up；导出 glTF 后 Three.js 的 `x = sculta x`、`y = sculta z`、`z = -sculta y`。角色正面朝 +Z，游戏中通过 `modelPivot.rotation.y = π + facing` 转向前进方向。
 - 源文件：`assets/models/src/char_*.forma`、`eagle.forma`、`coin.forma`。
 - 重新导出：`npm run models`；然后 `npm run verify`。
 - 道具盒体与地形在 `src/visuals.ts`（`box`、`mergeParts`、`vehicleGeometry`、`logGeometry`、`trainGeometry`）和 `src/world.ts` 里生成；使用顶点色合并几何以控制 draw call。
